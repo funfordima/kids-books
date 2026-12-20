@@ -1,7 +1,7 @@
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import type { SubscriptionStatus } from "../generated/prisma/enums";
 import type { AuthenticatedParentContext } from "../auth/authenticated-parent";
-import type { PrismaService } from "../database/prisma.service";
+import { PrismaService } from "../database/prisma.service";
 import type {
   BillingRepository,
   BillingSubscriptionRecord,
@@ -14,7 +14,7 @@ const blockingStatuses = ["TRIALING", "ACTIVE"] as const;
 
 @Injectable()
 export class PrismaBillingRepository implements BillingRepository {
-  public constructor(private readonly prisma: PrismaService) {}
+  public constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
 
   public async findUser(
     parent: AuthenticatedParentContext

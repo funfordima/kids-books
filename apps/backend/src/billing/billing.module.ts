@@ -5,6 +5,10 @@ import { BillingController } from "./billing.controller";
 import { PrismaBillingRepository } from "./billing.repository";
 import { BillingService } from "./billing.service";
 import { StripeSdkBillingClient } from "./stripe-billing.client";
+import {
+  BILLING_REPOSITORY,
+  STRIPE_BILLING_CLIENT
+} from "./billing.interfaces";
 
 @Module({
   imports: [DatabaseModule],
@@ -13,6 +17,14 @@ import { StripeSdkBillingClient } from "./stripe-billing.client";
     BillingConfigService,
     PrismaBillingRepository,
     StripeSdkBillingClient,
+    {
+      provide: BILLING_REPOSITORY,
+      useExisting: PrismaBillingRepository
+    },
+    {
+      provide: STRIPE_BILLING_CLIENT,
+      useExisting: StripeSdkBillingClient
+    },
     BillingService
   ],
   exports: [BillingService]

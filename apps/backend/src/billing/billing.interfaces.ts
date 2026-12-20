@@ -1,6 +1,9 @@
 import type Stripe from "stripe";
 import type { AuthenticatedParentContext } from "../auth/authenticated-parent";
 
+export const BILLING_REPOSITORY = Symbol("BILLING_REPOSITORY");
+export const STRIPE_BILLING_CLIENT = Symbol("STRIPE_BILLING_CLIENT");
+
 export type BillingStatus =
   | "inactive"
   | "incomplete"

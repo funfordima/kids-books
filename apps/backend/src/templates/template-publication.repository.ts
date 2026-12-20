@@ -1,5 +1,5 @@
-import { Injectable } from "@nestjs/common";
-import type { PrismaService } from "../database/prisma.service";
+import { Inject, Injectable } from "@nestjs/common";
+import { PrismaService } from "../database/prisma.service";
 import { scanTemplateSimilarity } from "./template-similarity";
 import type {
   PublicTemplateSummary,
@@ -21,7 +21,7 @@ export class PrismaTemplatePublicationRepository
 {
   private readonly client: TemplatePublicationPrismaClient;
 
-  public constructor(prisma: PrismaService) {
+  public constructor(@Inject(PrismaService) prisma: PrismaService) {
     this.client = prisma as unknown as TemplatePublicationPrismaClient;
   }
 

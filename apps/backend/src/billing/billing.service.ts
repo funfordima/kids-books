@@ -1,13 +1,14 @@
 import {
   BadRequestException,
   ForbiddenException,
+  Inject,
   Injectable,
   ServiceUnavailableException,
   UnauthorizedException
 } from "@nestjs/common";
 import type Stripe from "stripe";
 import type { AuthenticatedParentContext } from "../auth/authenticated-parent";
-import type { BillingConfigService } from "./billing.config";
+import { BillingConfigService } from "./billing.config";
 import type {
   BillingCheckoutVerificationResponse,
   BillingCheckoutResponse,
@@ -17,6 +18,10 @@ import type {
   BillingWebhookResponse,
   StripeBillingClient,
   SyncSubscriptionInput
+} from "./billing.interfaces";
+import {
+  BILLING_REPOSITORY,
+  STRIPE_BILLING_CLIENT
 } from "./billing.interfaces";
 
 const allowedStatuses = new Set(["trialing", "active"]);
@@ -35,8 +40,11 @@ const handledEventTypes = new Set([
 @Injectable()
 export class BillingService {
   public constructor(
+    @Inject(BillingConfigService)
     private readonly config: BillingConfigService,
+    @Inject(BILLING_REPOSITORY)
     private readonly repository: BillingRepository,
+    @Inject(STRIPE_BILLING_CLIENT)
     private readonly stripe: StripeBillingClient
   ) {}
 
