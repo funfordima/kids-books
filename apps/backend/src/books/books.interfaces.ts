@@ -1,25 +1,49 @@
-export type BookLifecycleState = "draft" | "generating" | "ready" | "archived";
+import type { BookWizardConfig } from "@kids-books/shared";
+import type { BookStatus, PictureStatus } from "../generated/prisma/enums";
+import type { BookGenerationPayload } from "../jobs/queue.payloads";
+import type { StoredJobState } from "./book-status";
 
-export type BookAgeGroup = "3-4" | "5-6" | "7-9";
-export type BookLength = 8 | 12 | 16;
-
-export interface CreateBookRequest {
-  childName: string;
-  ageGroup: BookAgeGroup;
-  storyType: string;
-  pageCount: BookLength;
-}
-
-export interface BookSummary {
-  id: string;
-  status: "unavailable";
-  title: string;
-  config: CreateBookRequest;
-}
+export const BOOKS_REPOSITORY = Symbol("BOOKS_REPOSITORY");
 
 export interface BooksModuleStatus {
   resource: "books";
-  persistence: "not-configured";
-  lifecycle: readonly BookLifecycleState[];
+  persistence: "postgresql";
+  lifecycle: readonly ("draft" | "generating" | "ready" | "failed" | "archived")[];
   ownership: "guardian";
+}
+
+export interface CreateQueuedBookInput {
+  readonly bookId: string;
+  readonly jobId: string;
+  readonly parentId: string;
+  /** Personal data: stored for the worker, never logged or queued. */
+  readonly config: BookWizardConfig;
+  readonly payload: BookGenerationPayload;
+}
+
+export interface BookRecord {
+  readonly id: string;
+  readonly title: string | null;
+  readonly status: BookStatus;
+  readonly job: StoredJobState | undefined;
+}
+
+export interface BookDetailRecord extends BookRecord {
+  readonly config: unknown;
+  readonly pages: readonly {
+    readonly pageNumber: number;
+    readonly textContent: string;
+    readonly pictureStatus: PictureStatus | undefined;
+  }[];
+}
+
+export interface BooksRepository {
+  createQueuedBook(input: CreateQueuedBookInput): Promise<void>;
+  confirmEnqueued(jobId: string, externalJobId: string): Promise<void>;
+  markEnqueueFailed(bookId: string, jobId: string): Promise<void>;
+  listOwnedBooks(parentId: string): Promise<readonly BookRecord[]>;
+  findOwnedBook(
+    parentId: string,
+    bookId: string
+  ): Promise<BookDetailRecord | null>;
 }

@@ -8,12 +8,29 @@ import {
   Req,
   UseGuards
 } from "@nestjs/common";
-import type { AuthenticatedRequest } from "../auth/authenticated-parent";
+import type {
+  BookDetail,
+  LibraryBook,
+  SubmittedBook
+} from "@kids-books/shared";
+import type {
+  AuthenticatedParentContext,
+  AuthenticatedRequest
+} from "../auth/authenticated-parent";
 import { AuthenticatedParentGuard } from "../auth/authenticated-parent.guard";
 import { BillingService } from "../billing/billing.service";
-import { validateNonEmptyIdentifier } from "../common/validation";
-import type { BookSummary, BooksModuleStatus } from "./books.interfaces";
+import type { BooksModuleStatus } from "./books.interfaces";
 import { BooksService } from "./books.service";
+
+const requireParent = (
+  request: AuthenticatedRequest
+): AuthenticatedParentContext => {
+  if (!request.parent) {
+    throw new Error("Authenticated parent context missing after guard.");
+  }
+
+  return request.parent;
+};
 
 @Controller("books")
 export class BooksController {
@@ -29,28 +46,27 @@ export class BooksController {
 
   @UseGuards(AuthenticatedParentGuard)
   @Get()
-  public listBooks(@Req() request: AuthenticatedRequest): readonly BookSummary[] {
-    if (!request.parent) {
-      throw new Error("Authenticated parent context missing after guard.");
-    }
+  public async listBooks(
+    @Req() request: AuthenticatedRequest
+  ): Promise<LibraryBook[]> {
+    const parent = requireParent(request);
+    await this.billingService.assertCanGenerate(parent);
 
-    return this.booksService.listBooks(request.parent);
+    return this.booksService.listBooks(parent);
   }
 
   @UseGuards(AuthenticatedParentGuard)
   @Get(":bookId")
-  public getBook(
+  public async getBook(
     @Req() request: AuthenticatedRequest,
     @Param("bookId") bookId: string
-  ): BookSummary {
-    if (!request.parent) {
-      throw new Error("Authenticated parent context missing after guard.");
-    }
+  ): Promise<BookDetail> {
+    const parent = requireParent(request);
+    // Ownership first: a book that is not the caller's is always a 404.
+    const book = await this.booksService.getBook(parent, bookId);
+    await this.billingService.assertCanGenerate(parent);
 
-    return this.booksService.getBook(
-      request.parent,
-      validateNonEmptyIdentifier(bookId, "bookId")
-    );
+    return book;
   }
 
   @UseGuards(AuthenticatedParentGuard)
@@ -58,13 +74,10 @@ export class BooksController {
   public async createBook(
     @Req() request: AuthenticatedRequest,
     @Body() body: unknown
-  ): Promise<BookSummary> {
-    if (!request.parent) {
-      throw new Error("Authenticated parent context missing after guard.");
-    }
+  ): Promise<SubmittedBook> {
+    const parent = requireParent(request);
+    await this.billingService.assertCanGenerate(parent);
 
-    await this.billingService.assertCanGenerate(request.parent);
-
-    return this.booksService.createBook(request.parent, body);
+    return this.booksService.createBook(parent, body);
   }
 }

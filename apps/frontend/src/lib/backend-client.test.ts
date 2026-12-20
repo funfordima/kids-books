@@ -53,7 +53,7 @@ describe("frontend backend client", () => {
     });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenCalledWith(
-      "/generation/books",
+      "/books",
       expect.objectContaining({
         credentials: "include",
         method: "POST"

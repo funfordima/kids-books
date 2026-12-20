@@ -145,3 +145,34 @@ export const safeReturnPathSchema = z
     return value;
   })
   .catch("/");
+
+export const libraryBookStatuses = [
+  "queued",
+  "generating",
+  "completed",
+  "failed"
+] as const;
+export type LibraryBookStatus = (typeof libraryBookStatuses)[number];
+
+export interface LibraryBook {
+  id: string;
+  title: string;
+  status: LibraryBookStatus;
+}
+
+export interface SubmittedBook {
+  bookId: string;
+  status: "queued";
+}
+
+export type BookImageState = "pending" | "generating" | "ready" | "failed";
+
+export interface BookDetail extends LibraryBook {
+  pagesReady: number;
+  totalPages: number;
+  pages: {
+    pageNumber: number;
+    text: string;
+    imageState: BookImageState;
+  }[];
+}

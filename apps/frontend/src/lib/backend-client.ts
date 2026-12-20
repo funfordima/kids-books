@@ -2,8 +2,12 @@ import {
   bookWizardSchema,
   safeReturnPathSchema,
   type BookWizardConfig,
-  type BookWizardInput
+  type BookWizardInput,
+  type LibraryBook,
+  type SubmittedBook
 } from "@kids-books/shared";
+
+export type { LibraryBook, SubmittedBook };
 
 export type ClientErrorCode =
   | "unauthorized"
@@ -31,17 +35,6 @@ export interface PublicTemplate {
   title: string;
   ageGroup: string;
   storyType: string;
-}
-
-export interface LibraryBook {
-  id: string;
-  title: string;
-  status: "queued" | "generating" | "completed" | "failed";
-}
-
-export interface SubmittedBook {
-  bookId: string;
-  status: "queued";
 }
 
 export const getApiBaseUrl = (): string =>
@@ -158,7 +151,7 @@ export const submitBookRequest = (
     });
   }
 
-  return apiFetch<SubmittedBook>("/generation/books", {
+  return apiFetch<SubmittedBook>("/books", {
     method: "POST",
     body: JSON.stringify(parsed.data satisfies BookWizardConfig)
   });

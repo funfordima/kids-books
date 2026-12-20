@@ -1,7 +1,6 @@
 import { Controller, Get, Inject, Param, Req, UseGuards } from "@nestjs/common";
 import type { AuthenticatedRequest } from "../auth/authenticated-parent";
 import { AuthenticatedParentGuard } from "../auth/authenticated-parent.guard";
-import { validateNonEmptyIdentifier } from "../common/validation";
 import type {
   GenerationJobStatus,
   JobsModuleStatus
@@ -24,14 +23,11 @@ export class JobsController {
   public getJobStatus(
     @Req() request: AuthenticatedRequest,
     @Param("jobId") jobId: string
-  ): GenerationJobStatus {
+  ): Promise<GenerationJobStatus> {
     if (!request.parent) {
       throw new Error("Authenticated parent context missing after guard.");
     }
 
-    return this.jobsService.getJobStatus(
-      request.parent,
-      validateNonEmptyIdentifier(jobId, "jobId")
-    );
+    return this.jobsService.getJobStatus(request.parent, jobId);
   }
 }
