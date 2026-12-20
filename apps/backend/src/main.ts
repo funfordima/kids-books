@@ -3,6 +3,8 @@ import { ConfigurationError } from "./common/environment";
 
 async function bootstrap(): Promise<void> {
   const app = await createApp();
+  // Closes the queue and database connections on SIGINT/SIGTERM.
+  app.enableShutdownHooks();
   await app.listen(process.env.PORT ?? 3001);
 }
 
