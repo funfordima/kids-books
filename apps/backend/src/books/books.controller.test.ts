@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/unbound-method */
-import { ForbiddenException } from "@nestjs/common";
+import { ForbiddenException, NotFoundException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 import type { BillingService } from "../billing/billing.service";
 import { BooksController } from "./books.controller";
@@ -14,11 +14,9 @@ const parent = {
 describe("BooksController billing entitlement", () => {
   it("checks entitlement before creating a book", async () => {
     const booksService = {
-      createBook: vi.fn().mockReturnValue({
-        id: "book-1",
-        title: "A Story",
-        status: "draft"
-      })
+      createBook: vi
+        .fn()
+        .mockResolvedValue({ bookId: "book-1", status: "queued" })
     } as unknown as BooksService;
     const billingService = {
       assertCanGenerate: vi.fn().mockResolvedValue(undefined)
@@ -51,5 +49,20 @@ describe("BooksController billing entitlement", () => {
       ForbiddenException
     );
     expect(booksService.createBook).not.toHaveBeenCalled();
+  });
+
+  it("answers a foreign book with 404 before checking entitlement", async () => {
+    const booksService = {
+      getBook: vi.fn().mockRejectedValue(new NotFoundException())
+    } as unknown as BooksService;
+    const billingService = {
+      assertCanGenerate: vi.fn()
+    } as unknown as BillingService;
+    const controller = new BooksController(booksService, billingService);
+
+    await expect(controller.getBook({ parent }, "book-1")).rejects.toThrow(
+      NotFoundException
+    );
+    expect(billingService.assertCanGenerate).not.toHaveBeenCalled();
   });
 });
