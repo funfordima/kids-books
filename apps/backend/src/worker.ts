@@ -6,7 +6,7 @@ import {
 } from "./generation/worker.runtime";
 
 async function bootstrap(): Promise<void> {
-  let worker: GenerationWorkerRuntime | undefined;
+  const running: { worker?: GenerationWorkerRuntime } = {};
   let stopping = false;
 
   const shutdown = (): void => {
@@ -17,11 +17,11 @@ async function bootstrap(): Promise<void> {
     stopping = true;
 
     // No job has been taken before startup completes.
-    if (!worker) {
+    if (!running.worker) {
       process.exit(0);
     }
 
-    worker.stop().then(
+    running.worker.stop().then(
       () => process.exit(0),
       () => process.exit(1)
     );
@@ -31,7 +31,7 @@ async function bootstrap(): Promise<void> {
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
 
-  worker = await startGenerationWorker(loadWorkerConfig());
+  running.worker = await startGenerationWorker(loadWorkerConfig());
 }
 
 bootstrap().catch((error: unknown) => {
