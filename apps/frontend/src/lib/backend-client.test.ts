@@ -40,6 +40,47 @@ describe("frontend backend client", () => {
     expect(mapStatusToError(500).code).toBe("unavailable");
   });
 
+  it("explains the monthly limit and when it resets", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 429,
+        json: () =>
+          Promise.resolve({
+            statusCode: 429,
+            code: "BOOK_MONTHLY_LIMIT_REACHED",
+            message: "server text",
+            resetsAt: "2027-01-01T00:00:00.000Z"
+          })
+      })
+    );
+
+    await expect(submitBookRequest(validWizardInput)).resolves.toEqual({
+      ok: false,
+      error: {
+        code: "monthly_limit_reached",
+        message:
+          "You have reached the limit of 10 books this month. You can create new books again on January 1, 2027 at 00:00 UTC."
+      }
+    });
+  });
+
+  it.each([
+    ["an unknown body", () => Promise.resolve({ code: "OTHER" })],
+    ["no JSON body", () => Promise.reject(new SyntaxError("html"))]
+  ])("keeps the generic message for a 429 with %s", async (_name, json) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: false, status: 429, json })
+    );
+
+    await expect(submitBookRequest(validWizardInput)).resolves.toEqual({
+      ok: false,
+      error: { code: "rate_limited", message: "Please wait and try again." }
+    });
+  });
+
   it("validates and submits one typed book request with credentials", async () => {
     const fetch = vi.fn().mockResolvedValue({
       ok: true,

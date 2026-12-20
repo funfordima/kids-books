@@ -93,4 +93,43 @@ describe("book wizard", () => {
     expect(JSON.stringify(tree!.toJSON())).toContain("Request queued");
     expect(JSON.stringify(tree!.toJSON())).not.toContain("localStorage");
   });
+
+  it.each([
+    ["monthly_limit_reached", "Monthly book limit reached"],
+    ["unavailable", "Review these fields"]
+  ])("shows a %s rejection under its own title", async (code, title) => {
+    submitBookRequest.mockResolvedValueOnce({
+      ok: false,
+      error: { code, message: "Server says no." }
+    });
+    let tree: ReturnType<typeof create>;
+
+    await act(() => {
+      tree = create(createElement(BookWizard));
+    });
+
+    const root = tree!.root;
+    const clickButton = async (name: string) => {
+      const button = root
+        .findAllByType("button")
+        .find((candidate) => candidate.props.children === name);
+
+      await act(() => button?.props.onClick());
+    };
+
+    await act(() =>
+      root.findAllByType("input")[0]?.props.onChange({
+        target: { value: "Mia" }
+      })
+    );
+    for (let step = 1; step < 5; step += 1) {
+      await clickButton("Next");
+    }
+    await clickButton("Submit request");
+
+    const alert = root.findByProps({ role: "alert" });
+    expect(alert.findByType("h2").children).toEqual([title]);
+    expect(JSON.stringify(tree!.toJSON())).toContain("Server says no.");
+    expect(JSON.stringify(tree!.toJSON())).not.toContain("Request queued");
+  });
 });

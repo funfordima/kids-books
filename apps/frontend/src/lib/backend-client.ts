@@ -1,5 +1,7 @@
 import {
+  bookMonthlyLimitErrorSchema,
   bookWizardSchema,
+  MONTHLY_BOOK_LIMIT,
   safeReturnPathSchema,
   type BookWizardConfig,
   type BookWizardInput,
@@ -13,6 +15,7 @@ export type ClientErrorCode =
   | "unauthorized"
   | "forbidden"
   | "rate_limited"
+  | "monthly_limit_reached"
   | "validation_error"
   | "unavailable";
 
@@ -69,6 +72,30 @@ export const mapStatusToError = (status: number): ClientError => {
   };
 };
 
+const resetDateFormat = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "long",
+  timeZone: "UTC"
+});
+
+/** Other 429 responses keep the generic "wait and try again" message. */
+const mapErrorResponse = async (response: Response): Promise<ClientError> => {
+  if (response.status === 429) {
+    const body: unknown = await response.json().catch(() => null);
+    const limit = bookMonthlyLimitErrorSchema.safeParse(body);
+
+    if (limit.success) {
+      const resetDate = resetDateFormat.format(new Date(limit.data.resetsAt));
+
+      return {
+        code: "monthly_limit_reached",
+        message: `You have reached the limit of ${MONTHLY_BOOK_LIMIT} books this month. You can create new books again on ${resetDate} at 00:00 UTC.`
+      };
+    }
+  }
+
+  return mapStatusToError(response.status);
+};
+
 export async function apiFetch<T>(
   path: string,
   init?: RequestInit
@@ -88,7 +115,7 @@ export async function apiFetch<T>(
     });
 
     if (!response.ok) {
-      return { ok: false, error: mapStatusToError(response.status) };
+      return { ok: false, error: await mapErrorResponse(response) };
     }
 
     return { ok: true, data: (await response.json()) as T };
