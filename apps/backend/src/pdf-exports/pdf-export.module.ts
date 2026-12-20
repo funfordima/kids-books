@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { AuthModule } from "../auth/auth.module";
 import { BillingModule } from "../billing/billing.module";
 import { DatabaseModule } from "../database/database.module";
 import { DeferredPdfAssetLoader } from "./pdf-asset-loader";
@@ -14,7 +15,7 @@ import {
 import { DeferredPrivatePdfStorage } from "./pdf-storage";
 
 @Module({
-  imports: [BillingModule, DatabaseModule],
+  imports: [AuthModule, BillingModule, DatabaseModule],
   controllers: [PdfExportController],
   providers: [
     PdfExportConfigService,

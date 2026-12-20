@@ -66,9 +66,10 @@ export const startCheckout = (): Promise<ClientResult<CheckoutStartResponse>> =>
   apiFetch<CheckoutStartResponse>("/billing/checkout", { method: "POST" });
 
 export const verifyCheckoutSession = (
-  sessionId: string
+  sessionId: string,
+  init?: RequestInit
 ): Promise<ClientResult<CheckoutVerificationResponse>> =>
   apiFetch<CheckoutVerificationResponse>(
     `/billing/checkout/${encodeURIComponent(sessionId)}`,
-    { cache: "no-store" }
+    { ...init, cache: "no-store" }
   );

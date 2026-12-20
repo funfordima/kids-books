@@ -112,14 +112,31 @@ export async function apiFetch<T>(
   }
 }
 
-export const getSession = (): Promise<ClientResult<ParentSession>> =>
-  apiFetch<ParentSession>("/auth/session", { cache: "no-store" });
+export const getSession = (
+  init?: RequestInit
+): Promise<ClientResult<ParentSession>> =>
+  apiFetch<ParentSession>("/auth/session", { ...init, cache: "no-store" });
 
 export const getPublicTemplates = (): Promise<ClientResult<PublicTemplate[]>> =>
   apiFetch<PublicTemplate[]>("/templates/public", { cache: "no-store" });
 
-export const getLibrary = (): Promise<ClientResult<LibraryBook[]>> =>
-  apiFetch<LibraryBook[]>("/books", { cache: "no-store" });
+export const getLibrary = (
+  init?: RequestInit
+): Promise<ClientResult<LibraryBook[]>> =>
+  apiFetch<LibraryBook[]>("/books", { ...init, cache: "no-store" });
+
+export const signOut = async (): Promise<boolean> => {
+  try {
+    const response = await fetch(`${getApiBaseUrl()}/auth/logout`, {
+      method: "POST",
+      credentials: "include"
+    });
+
+    return response.ok;
+  } catch {
+    return false;
+  }
+};
 
 export const startLogin = (returnTo: string): string =>
   `${getApiBaseUrl()}/auth/google/start?returnTo=${encodeURIComponent(

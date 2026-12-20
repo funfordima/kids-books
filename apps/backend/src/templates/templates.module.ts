@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { AuthModule } from "../auth/auth.module";
 import { DatabaseModule } from "../database/database.module";
 import { OpenAiModerationAdapter } from "../generation/openai.adapters";
 import { loadOpenAiProviderConfig } from "../generation/provider.config";
@@ -17,7 +18,7 @@ import {
 import { TemplatesService } from "./templates.service";
 
 @Module({
-  imports: [DatabaseModule],
+  imports: [AuthModule, DatabaseModule],
   controllers: [TemplatesController],
   providers: [
     TemplatesService,

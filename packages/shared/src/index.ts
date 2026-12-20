@@ -121,15 +121,27 @@ export const bookWizardSchema = z
 export type BookWizardInput = z.input<typeof bookWizardSchema>;
 export type BookWizardConfig = z.infer<typeof bookWizardSchema>;
 
+/** Cookie that carries the backend session; the frontend forwards it server-side. */
+export const SESSION_COOKIE_NAME = "kids_books_session";
+
+// Browser URL parsers rewrite backslashes and drop some control characters, which
+// can turn a relative path into a protocol-relative one.
+const unsafeReturnPathCharacters = /[\\\p{Cc}]/u;
+
 export const safeReturnPathSchema = z
   .string()
   .trim()
   .max(200)
   .default("/")
   .transform((value) => {
-    if (!value.startsWith("/") || value.startsWith("//")) {
+    if (
+      !value.startsWith("/") ||
+      value.startsWith("//") ||
+      unsafeReturnPathCharacters.test(value)
+    ) {
       return "/";
     }
 
     return value;
-  });
+  })
+  .catch("/");

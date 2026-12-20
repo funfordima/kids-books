@@ -1,6 +1,6 @@
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import Stripe from "stripe";
-import type { BillingConfigService } from "./billing.config";
+import { BillingConfigService } from "./billing.config";
 import type {
   CreateCheckoutSessionInput,
   StripeBillingClient
@@ -10,7 +10,7 @@ import type {
 export class StripeSdkBillingClient implements StripeBillingClient {
   private readonly stripe: Stripe;
 
-  public constructor(config: BillingConfigService) {
+  public constructor(@Inject(BillingConfigService) config: BillingConfigService) {
     this.stripe = new Stripe(config.getStripeSecretKey());
   }
 
