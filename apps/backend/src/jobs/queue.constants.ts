@@ -9,3 +9,5 @@ export const QUEUE_RETENTION_SECONDS = 86_400 as const;
 
 export const DEFAULT_BOOK_WORKER_CONCURRENCY = 1 as const;
 export const DEFAULT_PICTURE_WORKER_CONCURRENCY = 3 as const;
+// Must stay well below the frontend request timeout.
+export const QUEUE_ENQUEUE_TIMEOUT_MS = 3000 as const;

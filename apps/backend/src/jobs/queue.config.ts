@@ -75,6 +75,18 @@ export const createQueueOptions = (
   connection: createBullMqConnection(config)
 });
 
+// A producer serves an HTTP request: fail fast instead of buffering commands
+// until Redis returns, which would enqueue work already reported as failed.
+export const createProducerQueueOptions = (
+  config: RedisQueueConfig
+): QueueOptions => ({
+  connection: {
+    ...createBullMqConnection(config),
+    maxRetriesPerRequest: 1,
+    enableOfflineQueue: false
+  }
+});
+
 export const createWorkerOptions = (
   config: RedisQueueConfig,
   concurrency: number

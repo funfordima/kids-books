@@ -55,7 +55,8 @@ const createFakeQueue = <Payload>(name: string): FakeQueue<Payload> => {
 
   return {
     queue: {
-    name,
+      name,
+      waitUntilReady: vi.fn().mockResolvedValue(undefined),
       add,
       close
     } as unknown as Queue<Payload>,
@@ -188,5 +189,47 @@ describe("generation queue contracts", () => {
       { ...bookPayload, operationVersion: "v2" },
       expect.objectContaining({ jobId: "book-1-v2-book-1" })
     );
+  });
+
+  it("does not call add until the connection is ready", async () => {
+    const bookQueue = createFakeQueue<BookGenerationPayload>("generation.book");
+    vi.spyOn(bookQueue.queue, "waitUntilReady").mockReturnValue(
+      new Promise(() => undefined)
+    );
+    const producer = new GenerationQueueProducer(
+      bookQueue.queue,
+      undefined,
+      undefined,
+      20
+    );
+
+    await expect(producer.enqueueBook(bookPayload)).rejects.toMatchObject({
+      code: "QUEUE_REDIS_UNAVAILABLE"
+    });
+    expect(bookQueue.add).not.toHaveBeenCalled();
+  });
+
+  it("removes a job that Redis accepts after the deadline", async () => {
+    const bookQueue = createFakeQueue<BookGenerationPayload>("generation.book");
+    const remove = vi.fn().mockResolvedValue(undefined);
+    let accept: (job: unknown) => void = () => undefined;
+    bookQueue.add.mockReturnValue(
+      new Promise((resolve) => {
+        accept = resolve;
+      })
+    );
+    const producer = new GenerationQueueProducer(
+      bookQueue.queue,
+      undefined,
+      undefined,
+      20
+    );
+
+    await expect(producer.enqueueBook(bookPayload)).rejects.toMatchObject({
+      code: "QUEUE_REDIS_UNAVAILABLE"
+    });
+    accept({ attemptsMade: 0, remove });
+
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
   });
 });
