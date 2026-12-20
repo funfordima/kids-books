@@ -123,6 +123,18 @@ otherwise a signal sent while Node is still loading is ignored.
 
 The signed image URLs use `S3_ENDPOINT`, so it must be reachable by the browser.
 
+## PDF export
+
+The API renders PDFs with Chromium and keeps them in the same private bucket, so
+it needs the `S3_*` variables above; without them export returns 503. For a
+ready book, `POST /books/{bookId}/pdf-exports` returns an `exportId`, and
+`GET /books/{bookId}/pdf-exports/{exportId}/download` returns a signed URL valid
+for 300 seconds. Both need the owner's session and an active subscription.
+
+Puppeteer uses its own cached Chromium; set
+`PDF_EXPORT_CHROMIUM_EXECUTABLE_PATH` to use another one (see
+`PDF_RENDERER_RUNTIME.md`).
+
 ## Persistence and lifecycle
 
 PostgreSQL data, Redis append-only data, and MinIO objects use the named volumes

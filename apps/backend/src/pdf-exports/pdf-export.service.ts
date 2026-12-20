@@ -10,7 +10,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { AuthenticatedParentContext } from "../auth/authenticated-parent";
 import { BillingService } from "../billing/billing.service";
 import { validateNonEmptyIdentifier } from "../common/validation";
-import { DeferredPdfAssetLoader } from "./pdf-asset-loader";
+import { StoredPdfAssetLoader } from "./pdf-asset-loader";
 import { PdfExportConfigService } from "./pdf-export.config";
 import {
   PDF_LAYOUT_VERSION,
@@ -25,7 +25,7 @@ import {
 import { PrismaPdfExportRepository } from "./pdf-export.repository";
 import { buildPdfHtml, sanitizePdfFilename } from "./pdf-layout";
 import { HardenedPuppeteerPdfRenderer } from "./pdf-renderer";
-import { DeferredPrivatePdfStorage } from "./pdf-storage";
+import { ObjectPdfStorage } from "./pdf-storage";
 
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -43,12 +43,12 @@ export class PdfExportService {
     private readonly repository: PrismaPdfExportRepository,
     @Inject(BillingService)
     private readonly billingService: BillingService,
-    @Inject(DeferredPdfAssetLoader)
-    private readonly assetLoader: DeferredPdfAssetLoader,
+    @Inject(StoredPdfAssetLoader)
+    private readonly assetLoader: StoredPdfAssetLoader,
     @Inject(HardenedPuppeteerPdfRenderer)
     private readonly renderer: HardenedPuppeteerPdfRenderer,
-    @Inject(DeferredPrivatePdfStorage)
-    private readonly storage: DeferredPrivatePdfStorage
+    @Inject(ObjectPdfStorage)
+    private readonly storage: ObjectPdfStorage
   ) {}
 
   public async createExport(
@@ -115,6 +115,7 @@ export class PdfExportService {
       bucket: record.storageBucket,
       key: record.storageKey,
       contentDisposition: record.contentDisposition,
+      byteSize: record.byteSize,
       expiresInSeconds: this.config.getLimits().signedUrlTtlSeconds
     });
 
@@ -155,7 +156,7 @@ export class PdfExportService {
       throw new ServiceUnavailableException("PDF export claim validation failed.");
     }
 
-    const bucket = this.config.getStorageBucket();
+    let bucket: string | undefined;
     const key = this.buildStorageKey(
       snapshot.userId,
       snapshot.bookId,
@@ -167,6 +168,7 @@ export class PdfExportService {
     )}"`;
 
     try {
+      bucket = this.storage.bucket;
       const images = await this.loadImages(snapshot, limits);
       const html = buildPdfHtml(snapshot, images);
       const pdf = await this.renderWithConcurrency({ snapshot, html, limits });
@@ -197,7 +199,7 @@ export class PdfExportService {
       });
 
       if (!ready) {
-        await this.storage.deleteObject(bucket, key);
+        await this.deleteQuietly(bucket, key);
         throw new ServiceUnavailableException("PDF export claim was replaced.");
       }
 
@@ -208,11 +210,16 @@ export class PdfExportService {
         renderLease,
         errorCode: "pdf_export_failed"
       });
-      if (stillOwned) {
-        await this.storage.deleteObject(bucket, key);
+      if (stillOwned && bucket) {
+        await this.deleteQuietly(bucket, key);
       }
       throw new ServiceUnavailableException("PDF export failed.");
     }
+  }
+
+  /** A failed cleanup must not replace the sanitized export error. */
+  private async deleteQuietly(bucket: string, key: string): Promise<void> {
+    await this.storage.deleteObject(bucket, key).catch(() => undefined);
   }
 
   private async loadImages(
@@ -229,10 +236,6 @@ export class PdfExportService {
 
       this.validateImageReference(snapshot, page.image.key);
       const image = await this.assetLoader.loadImage(page.image, limits);
-      if (image === "fallback") {
-        continue;
-      }
-
       totalBytes += image.bytes.length;
       if (
         image.bytes.length > limits.maxImageBytes ||

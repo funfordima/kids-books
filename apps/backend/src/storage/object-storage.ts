@@ -1,10 +1,13 @@
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   HeadBucketCommand,
+  HeadObjectCommand,
   PutObjectCommand,
   S3Client
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { addAbortSignal, type Readable } from "node:stream";
 import { ConfigurationError } from "../common/environment";
 
 /** Bounds one storage request; BullMQ owns the retries. */
@@ -39,11 +42,27 @@ export interface SignedUrlPort {
 
 export interface ObjectStorage extends SignedUrlPort {
   /** Stores a private object in the configured bucket. */
-  putObject(input: {
-    key: string;
-    bytes: Uint8Array;
-    contentType: string;
-  }): Promise<ObjectLocation>;
+  putObject(input: PutObjectInput): Promise<ObjectLocation>;
+}
+
+export interface PutObjectInput {
+  readonly key: string;
+  readonly bytes: Uint8Array;
+  readonly contentType: string;
+  /** Served with the object, so it never has to travel in a signed URL. */
+  readonly contentDisposition?: string;
+  /** Hex digest that the server verifies against the received bytes. */
+  readonly sha256?: string;
+}
+
+/** What the PDF export needs beyond storing and signing. */
+export interface PrivateObjectStore extends ObjectStorage {
+  readonly bucket: string;
+  /** Rejects a missing object and one larger than `maxBytes`. */
+  getObject(location: ObjectLocation, maxBytes: number): Promise<Buffer>;
+  /** `null` when there is no such object. */
+  getObjectSize(location: ObjectLocation): Promise<number | null>;
+  deleteObject(location: ObjectLocation): Promise<void>;
 }
 
 export const loadStorageConfig = (
@@ -78,10 +97,12 @@ export const loadStorageConfig = (
   };
 };
 
-export class S3ObjectStorage implements ObjectStorage {
+export class S3ObjectStorage implements PrivateObjectStore {
+  public readonly bucket: string;
   private readonly client: S3Client;
 
   public constructor(private readonly config: StorageConfig) {
+    this.bucket = config.bucket;
     this.client = new S3Client({
       region: config.region,
       endpoint: config.endpoint,
@@ -103,23 +124,75 @@ export class S3ObjectStorage implements ObjectStorage {
     );
   }
 
-  public async putObject(input: {
-    key: string;
-    bytes: Uint8Array;
-    contentType: string;
-  }): Promise<ObjectLocation> {
+  public async putObject(input: PutObjectInput): Promise<ObjectLocation> {
     // No ACL: objects stay private.
     await this.client.send(
       new PutObjectCommand({
         Bucket: this.config.bucket,
         Key: input.key,
         Body: input.bytes,
-        ContentType: input.contentType
+        ContentType: input.contentType,
+        ContentDisposition: input.contentDisposition,
+        ChecksumSHA256:
+          input.sha256 && Buffer.from(input.sha256, "hex").toString("base64")
       }),
       { abortSignal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) }
     );
 
     return { bucket: this.config.bucket, key: input.key };
+  }
+
+  public async getObject(
+    location: ObjectLocation,
+    maxBytes: number
+  ): Promise<Buffer> {
+    // Covers the body too, which can stall after the response has started.
+    const abortSignal = AbortSignal.timeout(STORAGE_TIMEOUT_MS);
+    const response = await this.client.send(
+      new GetObjectCommand({ Bucket: location.bucket, Key: location.key }),
+      { abortSignal }
+    );
+    // In Node the SDK returns the response stream itself.
+    const body = addAbortSignal(abortSignal, response.Body as Readable);
+    const chunks: Buffer[] = [];
+    let size = 0;
+
+    // Leaving the loop early destroys the stream.
+    for await (const chunk of body as AsyncIterable<Buffer>) {
+      size += chunk.length;
+
+      if (size > maxBytes) {
+        throw new Error("Stored object exceeds the size limit.");
+      }
+
+      chunks.push(chunk);
+    }
+
+    return Buffer.concat(chunks);
+  }
+
+  public async getObjectSize(location: ObjectLocation): Promise<number | null> {
+    try {
+      const head = await this.client.send(
+        new HeadObjectCommand({ Bucket: location.bucket, Key: location.key }),
+        { abortSignal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) }
+      );
+
+      return head.ContentLength ?? null;
+    } catch (error) {
+      if (error instanceof Error && error.name === "NotFound") {
+        return null;
+      }
+
+      throw error;
+    }
+  }
+
+  public async deleteObject(location: ObjectLocation): Promise<void> {
+    await this.client.send(
+      new DeleteObjectCommand({ Bucket: location.bucket, Key: location.key }),
+      { abortSignal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) }
+    );
   }
 
   public createSignedReadUrl(
@@ -139,12 +212,13 @@ export class S3ObjectStorage implements ObjectStorage {
 }
 
 /**
- * The API only signs URLs, so storage is optional there: without any storage
- * variable, book details carry no image URLs. A partial setup stops startup.
+ * Storage is optional in the API: without any storage variable, book details
+ * carry no image URLs and PDF export is unavailable. A partial setup stops
+ * startup.
  */
-export const createImageUrlSigner = (
+export const createOptionalObjectStorage = (
   env: NodeJS.ProcessEnv = process.env
-): SignedUrlPort | null =>
+): PrivateObjectStore | null =>
   [...requiredStorageVariables, "S3_ENDPOINT"].some((name) => env[name]?.trim())
     ? new S3ObjectStorage(loadStorageConfig(env))
     : null;

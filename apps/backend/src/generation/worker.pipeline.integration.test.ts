@@ -3,6 +3,7 @@ import { Queue, type Job } from "bullmq";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PrismaBooksRepository } from "../books/books.repository";
 import type { BooksService } from "../books/books.service";
+import type { BillingService } from "../billing/billing.service";
 import type { PrismaService } from "../database/prisma.service";
 import type { GenerationQueueProducer } from "../jobs/generation-queue.producer";
 import type { BookGenerationPayload } from "../jobs/queue.payloads";
@@ -69,14 +70,14 @@ describe.skipIf(!env.DATABASE_URL)("generation worker pipeline", () => {
     const { createGenerationQueueProducer } = await import(
       "../jobs/generation-queue.factory"
     );
-    const { createImageUrlSigner } = await import("../storage/object-storage");
+    const { createOptionalObjectStorage } = await import("../storage/object-storage");
     const { loadWorkerConfig } = await import("./worker.config");
     const { startGenerationWorker } = await import("./worker.runtime");
 
     prisma = new Database(env.DATABASE_URL);
     books = new Books(prisma);
     producer = createGenerationQueueProducer(env);
-    service = new Service(books, producer, createImageUrlSigner(env));
+    service = new Service(books, producer, createOptionalObjectStorage(env));
     await prisma.user.create({
       data: { id: parentId, email: `${parentId}@example.test` }
     });
@@ -310,6 +311,91 @@ describe.skipIf(!env.DATABASE_URL)("generation worker pipeline", () => {
       }
     });
   const stranded = { status: "DRAFT", jobs: [{ status: "QUEUED" }] };
+
+  // Real Chromium as well as real storage.
+  it.skipIf(process.env["PDF_EXPORT_ENABLE_PUPPETEER_TESTS"] !== "true")(
+    "exports a generated 16-page book with its stored images",
+    async () => {
+      const { PdfExportConfigService } = await import(
+        "../pdf-exports/pdf-export.config"
+      );
+      const { PrismaPdfExportRepository } = await import(
+        "../pdf-exports/pdf-export.repository"
+      );
+      const { PdfExportService } = await import(
+        "../pdf-exports/pdf-export.service"
+      );
+      const { StoredPdfAssetLoader } = await import(
+        "../pdf-exports/pdf-asset-loader"
+      );
+      const { ObjectPdfStorage } = await import("../pdf-exports/pdf-storage");
+      const { HardenedPuppeteerPdfRenderer } = await import(
+        "../pdf-exports/pdf-renderer"
+      );
+      const { PuppeteerPdfBrowserFactory } = await import(
+        "../pdf-exports/pdf-browser.factory"
+      );
+      const { createOptionalObjectStorage } = await import(
+        "../storage/object-storage"
+      );
+      const store = createOptionalObjectStorage(env);
+      // Entitlement has its own tests.
+      const billing = { assertCanGenerate: () => Promise.resolve() };
+      const exports = new PdfExportService(
+        new PdfExportConfigService(),
+        new PrismaPdfExportRepository(prisma),
+        billing as unknown as BillingService,
+        new StoredPdfAssetLoader(store),
+        new HardenedPuppeteerPdfRenderer(new PuppeteerPdfBrowserFactory()),
+        new ObjectPdfStorage(store)
+      );
+      // A parent of its own, clear of the monthly limit.
+      const owner = { ...parent, parentId: randomUUID() };
+      extraParents.push(owner.parentId);
+      await prisma.user.create({
+        data: {
+          id: owner.parentId,
+          email: `${owner.parentId}@example.test`
+        }
+      });
+      const { bookId } = await service.createBook(owner, {
+        ...request,
+        pageCount: 16
+      });
+      await expect(settled(bookId)).resolves.toMatchObject({
+        status: "READY"
+      });
+
+      const { exportId } = await exports.createExport(owner, bookId);
+      const download = await exports.createDownload(owner, bookId, exportId);
+      const response = await fetch(download.url);
+      const pdf = Buffer.from(await response.arrayBuffer());
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("application/pdf");
+      expect(response.headers.get("content-disposition")).toContain(
+        "attachment"
+      );
+      expect((await fetch(download.url.split("?")[0] ?? "")).status).toBe(403);
+      const { PDFParse } = await import("pdf-parse");
+      const parser = new PDFParse({ data: pdf });
+      const text = await parser.getText();
+      const images = await parser.getImage();
+      await parser.destroy();
+      expect(text.total).toBe(17);
+      expect(text.text).not.toContain("Illustration pending");
+      expect(images.pages.flatMap((page) => page.images)).toHaveLength(16);
+
+      const stranger = { ...parent, parentId: randomUUID() };
+      await expect(exports.createExport(stranger, bookId)).rejects.toThrow(
+        "Book not found."
+      );
+      await expect(
+        exports.createDownload(stranger, bookId, exportId)
+      ).rejects.toThrow("PDF export not found.");
+    },
+    180_000
+  );
 
   // These stop the shared worker, so they stay last.
   it("settles a book whose attempts ran out while the database was down", async () => {
