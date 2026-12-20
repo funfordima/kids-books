@@ -73,6 +73,21 @@ To exercise MinIO storage, sign in to the console with `MINIO_ROOT_USER` and
 `MINIO_ROOT_PASSWORD`, create a development-only bucket and upload a non-sensitive
 test file. Do not use personal, child, or product data in local smoke fixtures.
 
+## Run the API
+
+The API reads its settings from the process environment. After `npm run build`,
+start it from the repository root:
+
+```powershell
+node --env-file=infra/docker/.env apps/backend/dist/main.js
+```
+
+`DATABASE_URL`, `APP_ORIGIN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+`GOOGLE_CALLBACK_URL`, `AUTH_SESSION_SECRET` (32 characters or more),
+`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` and `STRIPE_MONTHLY_PRICE_ID`
+are required. Sign-in also needs the database schema applied and a Google OAuth
+client that lists `GOOGLE_CALLBACK_URL` as a redirect URI.
+
 ## Persistence and lifecycle
 
 PostgreSQL data, Redis append-only data, and MinIO objects use the named volumes

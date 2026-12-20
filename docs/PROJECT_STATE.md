@@ -1,6 +1,6 @@
 # Project State Snapshot
 
-Last updated: 2026-08-25
+Last updated: 2026-12-20
 Scope: repository-wide status with implementation snapshot and completion logging protocol.
 
 ## 1. Current Result (What We Have)
@@ -30,6 +30,7 @@ Implemented artifacts:
 - PDF export Prisma migrations for private export metadata, per-render lease fencing, and `(book, contentVersion, layoutVersion)` uniqueness without public URLs or raw PDF binary database storage
 - Public template publication contracts under `apps/backend/src/templates`, including versioned generalized candidate schema, deterministic privacy scanning, moderation-before-publication, normalized metadata fingerprinting, semantic similarity signature/threshold scanning, conservative accept/duplicate/review/hold decision rules, sanitized audit records, system-only publication entry point, admin-only disable boundary, public read endpoints, and a Prisma repository adapter for ready-book source loading, active-catalog scans, accepted template creation, and immutable decision recording
 - Template publication Prisma migration for versioned template fingerprint/signature metadata, disabled-template ownership, and sanitized `template_publication_audits` records without raw source idea, names, prompts, provider responses, or vectors
+- Google sign-in under `apps/backend/src/auth`: browser-bound OAuth `state`, stateless HMAC-signed parent session cookie, `/auth/session`, `/auth/logout`, required-environment check at startup, `APP_ORIGIN`-only credentialed CORS and origin check on state-changing requests, and frontend session forwarding plus sign-out
 - Root build, typecheck, lint, test, and V8 coverage scripts plus minimal scaffold tests; ESLint 9 flat configs analyze frontend, backend, and shared source/tests while TypeScript remains a separate gate; generated Prisma client output is reproducible and ignored from source-control/lint/coverage
 - Root strict `tsconfig.json` that typechecks backend, frontend, shared source, and co-located tests through literal `npx tsc --noEmit`
 - Docker Compose configuration for local PostgreSQL, Redis, and MinIO under `infra/docker`
@@ -52,7 +53,7 @@ The application scaffold and design-system flow now work as follows:
 1. Root npm workspaces coordinate the backend, frontend, and shared package.
 2. The shared package compiles to `packages/shared/dist` and exposes `SHARED_PACKAGE_VERSION`; both apps resolve it as a workspace dependency.
 3. The NestJS backend exposes a minimal root service response through standard module/controller/service boundaries.
-4. The backend imports foundational auth, users, books, templates, and jobs modules. Auth exposes readiness/start/callback boundary contracts only, with a replaceable config source and typed authenticated parent/session context but no token exchange or provider call. Users, books, templates, and jobs expose protected controller boundaries that fail closed without an authenticated parent context and return explicit service-unavailable errors for later-step persistence/queue behavior; they do not fabricate product data or connect to repositories, BullMQ, Google OAuth packages, Redis, storage, Stripe, OpenAI, or external providers.
+4. The backend imports foundational auth, users, books, templates, and jobs modules. Auth performs the Google sign-in described in item 23. Users, books, templates, and jobs expose protected controller boundaries that fail closed without a valid session and return explicit service-unavailable errors for later-step persistence/queue behavior; they do not fabricate product data or connect to repositories, BullMQ, Google OAuth packages, Redis, storage, OpenAI, or other external providers.
 5. Prisma schema validation and client generation run from `apps/backend/prisma.config.ts`; backend build/typecheck generate the local ignored Prisma client from `apps/backend/prisma/schema.prisma`.
 6. `DatabaseModule` and `PrismaService` require `DATABASE_URL` before use. Step 8 imports this database boundary through billing so synchronized subscription and webhook receipt state fail closed when persistence is unavailable.
 7. The Next.js App Router renders public landing, pricing, templates, login, and auth callback routes plus protected dashboard, library, and create routes. Protected routes call the typed backend session boundary and redirect to login with a validated same-origin return path when no parent session is available.
@@ -71,6 +72,8 @@ The application scaffold and design-system flow now work as follows:
 20. Queue contracts validate schema-versioned identifier-only payloads before enqueue, create deterministic BullMQ-compatible job IDs, apply three total attempts with exponential 1000 ms backoff, retain terminal metadata for 24 hours, and dispatch workers only through injectable processor ports.
 21. Story generation validates parent book config, moderates bounded parent text, calls a structured text-generation port, validates exact page ordering/count, moderates generated story and illustration text before persistence, saves only approved story content through a port, and enqueues one idempotent picture job per saved page.
 22. Picture generation loads approved page/style data through a port, builds a child-safe no-text image prompt, moderates the prompt, and calls an image provider port. Automated tests mock all provider, persistence, and queue calls; no paid live OpenAI call is required or performed.
+23. Sign-in: `GET /auth/google/start` sets a 10-minute state cookie and redirects to Google; the callback requires a matching, unexpired `state` from the same browser and a verified email, creates or updates one parent, sets the `HttpOnly`, `SameSite=Lax` session cookie (`Secure` on HTTPS), and returns to a validated same-origin path. Failures create nothing and land on `/login` with a generic error. The session lasts 7 days with no server-side revocation; an existing account without a Google subject is linked by verified email (both set in `auth/auth.constants.ts`). Protected pages forward only the session cookie from the Next.js server to the API. State-changing requests must carry `Origin: APP_ORIGIN`; the signed Stripe webhook is exempt.
+24. Deployment decision for #11: serve the frontend and API from one public origin through a reverse proxy, so the host-only session cookie (no `Domain` attribute) reaches both. `APP_ORIGIN` is that origin, `NEXT_PUBLIC_API_BASE_URL` and `GOOGLE_CALLBACK_URL` point at the proxied API, and the webhook must reach the API as `/billing/webhook`. Local development relies on cookies being shared across `localhost` ports.
 
 ## 3. Architecture Baseline (Effective)
 
@@ -89,7 +92,7 @@ See `docs/SDLC_PLAN.md` (Requirements Override section) for canonical details.
 Not yet present in this snapshot:
 - Deployment, refunds/proration/customer portal/multi-plan billing, production Stripe account/Price setup, production S3 storage wiring, full deployment wiring, and QA product behavior scheduled for later steps
 - Repository classes and database-backed user/book/template/job behavior wired into the protected controllers
-- Real Google OAuth package integration, sessions/JWTs, token exchange, and provider callbacks
+- Server-side session revocation, other sign-in providers, and a manual sign-in check with real Google credentials
 - Runtime Redis worker process packaging, direct Prisma repository adapters for generation persistence, object storage upload, and production provider credentials/configuration
 - Token build pipeline automation (Style Dictionary or equivalent)
 - Automated warning-only governance checks wired into CI for token/content validation
@@ -107,6 +110,11 @@ Required update checklist:
 6. Add links to evidence (tests, typecheck, docs, or gates) when available.
 
 ## 6. Implementation Log
+
+### 2026-12-20 - Google sign-in and parent session (#89)
+- Fixed API boot: billing and template providers are injected explicitly, modules using the parent guard import `AuthModule`, and a test boots the real `AppModule`.
+- Added Google sign-in, signed session and state tokens with separate keys per purpose and strict claim validation, sign-out, origin checks, startup configuration validation, stricter return-path validation, and frontend cookie forwarding.
+- Developer checks: root `npm run build`, `npm run typecheck`, `npm run lint`, and `npm run test:coverage` run locally; the built API was started with dummy settings. Independent Tester and CodeReviewer evidence is pending.
 
 ### 2026-08-25 - Step 10 public template publication implementation branch
 - Added versioned template publication constants, candidate/result/catalog/audit contracts, system/admin actor boundaries, deterministic generalizer and semantic signature ports, privacy scanner, canonical metadata fingerprinting, cosine similarity scan, and conservative decision mapping for accepted, duplicate, review-required, privacy, moderation, and technical hold outcomes.
