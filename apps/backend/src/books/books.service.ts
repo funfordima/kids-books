@@ -6,6 +6,7 @@ import {
   Inject,
   Injectable,
   Logger,
+  Optional,
   ServiceUnavailableException
 } from "@nestjs/common";
 import {
@@ -24,9 +25,13 @@ import { isUuid } from "../common/validation";
 import type { PictureStatus } from "../generated/prisma/enums";
 import { GenerationQueueProducer } from "../jobs/generation-queue.producer";
 import { GENERATION_QUEUE_VERSION } from "../jobs/queue.constants";
+import { PdfExportConfigService } from "../pdf-exports/pdf-export.config";
+import type { SignedUrlPort } from "../storage/object-storage";
 import { toLibraryStatus } from "./book-status";
 import {
+  BOOK_IMAGE_URLS,
   BOOKS_REPOSITORY,
+  type BookDetailRecord,
   type BookRecord,
   type BooksModuleStatus,
   type BooksRepository,
@@ -52,7 +57,10 @@ export class BooksService {
   public constructor(
     @Inject(BOOKS_REPOSITORY) private readonly repository: BooksRepository,
     @Inject(GenerationQueueProducer)
-    private readonly queue: GenerationQueueProducer
+    private readonly queue: GenerationQueueProducer,
+    @Optional()
+    @Inject(BOOK_IMAGE_URLS)
+    private readonly imageUrls: SignedUrlPort | null = null
   ) {}
 
   public getStatus(): BooksModuleStatus {
@@ -85,11 +93,9 @@ export class BooksService {
       throw createResourceNotFoundError();
     }
 
-    const pages = book.pages.map((page) => ({
-      pageNumber: page.pageNumber,
-      text: page.textContent,
-      imageState: imageStates[page.pictureStatus ?? "PENDING"]
-    }));
+    const pages = await Promise.all(
+      book.pages.map((page) => this.toPage(page))
+    );
     const config = bookWizardSchema.safeParse(book.config);
 
     return {
@@ -174,6 +180,28 @@ export class BooksService {
     }
 
     return parsed.data;
+  }
+
+  private async toPage(
+    page: BookDetailRecord["pages"][number]
+  ): Promise<BookDetail["pages"][number]> {
+    const result = {
+      pageNumber: page.pageNumber,
+      text: page.textContent,
+      imageState: imageStates[page.pictureStatus ?? "PENDING"]
+    };
+
+    if (!this.imageUrls || page.pictureStatus !== "READY" || !page.image) {
+      return result;
+    }
+
+    // Same lifetime as the PDF download URL.
+    const ttl = new PdfExportConfigService().getLimits().signedUrlTtlSeconds;
+
+    return {
+      ...result,
+      imageUrl: await this.imageUrls.createSignedReadUrl(page.image, ttl)
+    };
   }
 
   private toLibraryBook(book: BookRecord, now: Date): LibraryBook {

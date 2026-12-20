@@ -58,6 +58,42 @@ const setup = () => {
   return { repository, queue, service, storedInput };
 };
 
+describe("book detail images", () => {
+  it("signs URLs for ready pictures only, without exposing keys", async () => {
+    const { repository, queue } = setup();
+    const image = { bucket: "books", key: "users/u/books/b/pictures/p.png" };
+    repository.findOwnedBook.mockResolvedValue({
+      id: bookId,
+      title: "Title",
+      status: "GENERATING",
+      config: {},
+      job: undefined,
+      pages: [
+        { pageNumber: 1, textContent: "a", pictureStatus: "READY", image },
+        { pageNumber: 2, textContent: "b", pictureStatus: "PENDING" }
+      ]
+    });
+    const signer = {
+      createSignedReadUrl: vi.fn().mockResolvedValue("https://signed.test/p")
+    };
+    const service = new BooksService(
+      repository,
+      queue as unknown as GenerationQueueProducer,
+      signer
+    );
+
+    const detail = await service.getBook(parent, bookId);
+
+    expect(signer.createSignedReadUrl).toHaveBeenCalledExactlyOnceWith(
+      image,
+      300
+    );
+    expect(detail.pages[0]?.imageUrl).toBe("https://signed.test/p");
+    expect(detail.pages[1]).not.toHaveProperty("imageUrl");
+    expect(JSON.stringify(detail)).not.toContain(image.key);
+  });
+});
+
 describe("BooksService", () => {
   let logged: string[];
 

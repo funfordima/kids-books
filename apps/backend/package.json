@@ -6,6 +6,7 @@
     "build": "tsc -p tsconfig.build.json",
     "prebuild": "npm run prisma:generate",
     "start": "node dist/main.js",
+    "start:worker": "node dist/worker.js",
     "start:dev": "tsc -p tsconfig.build.json --watch",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "pretypecheck": "npm run prisma:generate",
@@ -17,6 +18,8 @@
     "prisma:validate": "prisma validate --config prisma.config.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1194.0",
+    "@aws-sdk/s3-request-presigner": "3.1194.0",
     "@kids-books/shared": "0.1.0",
     "@nestjs/common": "11.1.28",
     "@nestjs/core": "11.1.28",
