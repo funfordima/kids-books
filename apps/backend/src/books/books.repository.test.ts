@@ -4,7 +4,9 @@ import { PrismaBooksRepository } from "./books.repository";
 
 const createPrisma = () => {
   const prisma = {
+    $queryRaw: vi.fn().mockResolvedValue([]),
     book: {
+      count: vi.fn().mockResolvedValue(0),
       create: vi.fn().mockResolvedValue({}),
       findMany: vi.fn().mockResolvedValue([]),
       findFirst: vi.fn().mockResolvedValue(null),
@@ -14,8 +16,14 @@ const createPrisma = () => {
       update: vi.fn().mockResolvedValue({}),
       updateMany: vi.fn().mockReturnValue("job-update")
     },
-    $transaction: vi.fn().mockResolvedValue([])
+    $transaction: vi.fn()
   };
+  // Interactive transactions run against the same mock; arrays just resolve.
+  prisma.$transaction.mockImplementation((work: unknown) =>
+    typeof work === "function"
+      ? (work as (tx: typeof prisma) => unknown)(prisma)
+      : Promise.resolve([])
+  );
 
   return {
     prisma,
@@ -30,17 +38,11 @@ const storedJob = {
 };
 
 describe("PrismaBooksRepository", () => {
-  it("stores the book and its job in one nested write", async () => {
-    const { prisma, repository } = createPrisma();
-    const payload = {
-      kind: "book-generation" as const,
-      version: 1 as const,
-      operationVersion: "v1",
-      userId: "parent-1",
-      bookId: "book-1",
-      correlationId: "corr-1"
-    };
-    const config = {
+  const input = {
+    bookId: "book-1",
+    jobId: "job-1",
+    parentId: "parent-1",
+    config: {
       childName: "Mia",
       ageGroup: "5-6" as const,
       pronouns: "she/her" as const,
@@ -49,33 +51,95 @@ describe("PrismaBooksRepository", () => {
       illustrationStyle: "crayon" as const,
       pageCount: 8 as const,
       storyDescription: undefined
-    };
-
-    await repository.createQueuedBook({
+    },
+    payload: {
+      kind: "book-generation" as const,
+      version: 1 as const,
+      operationVersion: "v1",
+      userId: "parent-1",
       bookId: "book-1",
-      jobId: "job-1",
-      parentId: "parent-1",
-      config,
-      payload
-    });
+      correlationId: "corr-1"
+    }
+  };
 
+  it("locks the parent, then counts, then stores the book and job", async () => {
+    const { prisma, repository } = createPrisma();
+    const now = new Date("2026-12-31T23:59:00.000Z");
+    vi.useFakeTimers({ now });
+    prisma.book.count.mockResolvedValue(9);
+
+    await expect(repository.createQueuedBook(input)).resolves.toEqual({
+      stored: true
+    });
+    vi.useRealTimers();
+
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: "ReadCommitted"
+    });
+    const [sql, parentId] = prisma.$queryRaw.mock.calls[0] as [
+      TemplateStringsArray,
+      string
+    ];
+    expect(sql.join("?")).toMatch(/FROM users .*FOR NO KEY UPDATE/u);
+    expect(parentId).toBe("parent-1");
+    expect(prisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      prisma.book.count.mock.invocationCallOrder[0] ?? 0
+    );
+    expect(prisma.book.count).toHaveBeenCalledWith({
+      where: {
+        userId: "parent-1",
+        createdAt: {
+          gte: new Date("2026-12-01T00:00:00.000Z"),
+          lt: new Date("2027-01-01T00:00:00.000Z")
+        },
+        jobs: {
+          none: {
+            type: "BOOK_GENERATION",
+            OR: [
+              { status: "FAILED", errorCode: "QUEUE_UNAVAILABLE" },
+              {
+                status: "QUEUED",
+                externalJobId: null,
+                createdAt: { lt: new Date("2026-12-31T23:58:30.000Z") }
+              }
+            ]
+          }
+        }
+      }
+    });
     expect(prisma.book.create).toHaveBeenCalledWith({
       data: {
         id: "book-1",
         userId: "parent-1",
         status: "DRAFT",
-        config,
+        config: input.config,
+        createdAt: now,
         jobs: {
           create: {
             id: "job-1",
             userId: "parent-1",
             type: "BOOK_GENERATION",
             status: "QUEUED",
-            payload
+            payload: input.payload,
+            createdAt: now
           }
         }
       }
     });
+  });
+
+  it("writes nothing when ten books already count", async () => {
+    const { prisma, repository } = createPrisma();
+    vi.useFakeTimers({ now: new Date("2026-12-20T10:00:00.000Z") });
+    prisma.book.count.mockResolvedValue(10);
+
+    await expect(repository.createQueuedBook(input)).resolves.toEqual({
+      stored: false,
+      resetsAt: new Date("2027-01-01T00:00:00.000Z")
+    });
+    vi.useRealTimers();
+
+    expect(prisma.book.create).not.toHaveBeenCalled();
   });
 
   it("records the queue confirmation and a failed enqueue conditionally", async () => {

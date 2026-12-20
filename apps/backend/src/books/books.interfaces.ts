@@ -21,6 +21,11 @@ export interface CreateQueuedBookInput {
   readonly payload: BookGenerationPayload;
 }
 
+export type CreateQueuedBookResult =
+  | { readonly stored: true }
+  /** The monthly limit is reached; nothing was written. */
+  | { readonly stored: false; readonly resetsAt: Date };
+
 export interface BookRecord {
   readonly id: string;
   readonly title: string | null;
@@ -38,7 +43,10 @@ export interface BookDetailRecord extends BookRecord {
 }
 
 export interface BooksRepository {
-  createQueuedBook(input: CreateQueuedBookInput): Promise<void>;
+  /** Checks the monthly limit and stores the book in one transaction. */
+  createQueuedBook(
+    input: CreateQueuedBookInput
+  ): Promise<CreateQueuedBookResult>;
   confirmEnqueued(jobId: string, externalJobId: string): Promise<void>;
   markEnqueueFailed(bookId: string, jobId: string): Promise<void>;
   listOwnedBooks(parentId: string): Promise<readonly BookRecord[]>;

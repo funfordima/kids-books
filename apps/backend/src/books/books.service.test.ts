@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  HttpException,
   Logger,
   NotFoundException,
   ServiceUnavailableException
@@ -37,7 +38,7 @@ const names = /Mila|Theo|Biscuit|Ada/u;
 
 const setup = () => {
   const repository = {
-    createQueuedBook: vi.fn().mockResolvedValue(undefined),
+    createQueuedBook: vi.fn().mockResolvedValue({ stored: true }),
     confirmEnqueued: vi.fn().mockResolvedValue(undefined),
     markEnqueueFailed: vi.fn().mockResolvedValue(undefined),
     listOwnedBooks: vi.fn().mockResolvedValue([]),
@@ -132,6 +133,30 @@ describe("BooksService", () => {
         ServiceUnavailableException
       );
       expect(repository.createQueuedBook).not.toHaveBeenCalled();
+    });
+
+    it("rejects with a stable 429 and enqueues nothing at the limit", async () => {
+      const { repository, queue, service } = setup();
+      repository.createQueuedBook.mockResolvedValue({
+        stored: false,
+        resetsAt: new Date("2027-01-01T00:00:00.000Z")
+      });
+
+      const error: unknown = await service
+        .createBook(parent, request)
+        .catch((thrown: unknown) => thrown);
+
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(429);
+      expect((error as HttpException).getResponse()).toEqual({
+        statusCode: 429,
+        code: "BOOK_MONTHLY_LIMIT_REACHED",
+        message: "The limit of 10 books per month is reached.",
+        resetsAt: "2027-01-01T00:00:00.000Z"
+      });
+      expect(queue.enqueueBook).not.toHaveBeenCalled();
+      expect(repository.confirmEnqueued).not.toHaveBeenCalled();
+      expect(repository.markEnqueueFailed).not.toHaveBeenCalled();
     });
 
     it("enqueues nothing and logs no names when storing fails", async () => {

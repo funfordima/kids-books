@@ -13,8 +13,12 @@ import {
   wizardStoryTypesByAgeGroup,
   type BookWizardInput
 } from "@kids-books/shared";
-import { submitBookRequest, type SubmittedBook } from "../lib/backend-client";
-import { ErrorSummary } from "./status";
+import {
+  submitBookRequest,
+  type ClientError,
+  type SubmittedBook
+} from "../lib/backend-client";
+import { ErrorSummary, StatusPanel } from "./status";
 
 const storyTypeLabels: Record<string, string> = {
   educational: "Educational",
@@ -63,7 +67,7 @@ export function BookWizard() {
   const [step, setStep] = useState(1);
   const [input, setInput] = useState<BookWizardInput>(initialInput);
   const [submission, setSubmission] = useState<SubmittedBook | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ClientError | null>(null);
   const [pending, setPending] = useState(false);
   const messages = useMemo(() => buildWizardValidationMessages(input), [input]);
   const allowedStoryTypes = wizardStoryTypesByAgeGroup[input.ageGroup];
@@ -87,7 +91,7 @@ export function BookWizard() {
     setPending(false);
 
     if (!result.ok) {
-      setError(result.error.message);
+      setError(result.error);
       return;
     }
 
@@ -125,9 +129,22 @@ export function BookWizard() {
         </p>
       </div>
 
+      {error?.code === "monthly_limit_reached" ? (
+        <div role="alert">
+          <StatusPanel title="Monthly book limit reached">
+            <p>{error.message}</p>
+          </StatusPanel>
+        </div>
+      ) : null}
+
       <ErrorSummary
         title="Review these fields"
-        messages={[...messages, ...(error ? [error] : [])]}
+        messages={[
+          ...messages,
+          ...(error && error.code !== "monthly_limit_reached"
+            ? [error.message]
+            : [])
+        ]}
       />
 
       {step === 1 ? (

@@ -84,7 +84,7 @@ describe("books API", () => {
   const spyOnWrites = () => ({
     create: vi
       .spyOn(PrismaBooksRepository.prototype, "createQueuedBook")
-      .mockResolvedValue(),
+      .mockResolvedValue({ stored: true }),
     enqueue: vi
       .spyOn(GenerationQueueProducer.prototype, "enqueueBook")
       .mockResolvedValue({ id: "queue-job-1", queueName: "generation.book" }),
@@ -159,12 +159,40 @@ describe("books API", () => {
     }
   );
 
+  it.each([
+    [429, "ACTIVE"],
+    [429, "TRIALING"],
+    [403, "CANCELED"]
+  ])("answers %i at the monthly limit when %s", async (status, subscription) => {
+    entitle(subscription);
+    const writes = spyOnWrites();
+    writes.create.mockResolvedValue({
+      stored: false,
+      resetsAt: new Date("2027-01-01T00:00:00.000Z")
+    });
+
+    const response = await call("/books", owner, request);
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(status);
+    expect(writes.enqueue).not.toHaveBeenCalled();
+
+    if (status === 429) {
+      expect(body).toMatchObject({
+        code: "BOOK_MONTHLY_LIMIT_REACHED",
+        resetsAt: "2027-01-01T00:00:00.000Z"
+      });
+    } else {
+      expect(writes.create).not.toHaveBeenCalled();
+    }
+  });
+
   it("returns a safe 503 within the client timeout when Redis is down", async () => {
     entitle("ACTIVE");
     vi.spyOn(
       PrismaBooksRepository.prototype,
       "createQueuedBook"
-    ).mockResolvedValue();
+    ).mockResolvedValue({ stored: true });
     const markFailed = vi
       .spyOn(PrismaBooksRepository.prototype, "markEnqueueFailed")
       .mockResolvedValue();
