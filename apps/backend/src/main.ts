@@ -1,9 +1,14 @@
-import { NestFactory } from "@nestjs/core";
-import { AppModule } from "./app.module";
+import { createApp } from "./app.factory";
+import { ConfigurationError } from "./common/environment";
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule, { rawBody: true });
+  const app = await createApp();
   await app.listen(process.env.PORT ?? 3001);
 }
 
-void bootstrap();
+bootstrap().catch((error: unknown) => {
+  const reason =
+    error instanceof ConfigurationError ? error.message : "Unexpected error.";
+  process.stderr.write(`API failed to start. ${reason}\n`);
+  process.exit(1);
+});

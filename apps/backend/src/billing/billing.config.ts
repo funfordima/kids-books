@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { parseAppOrigin } from "../common/app-origin";
 
 export interface BillingEnvironment {
   readonly STRIPE_SECRET_KEY?: string;
@@ -32,11 +33,7 @@ export class BillingConfigService {
   }
 
   private buildAppUrl(path: string): string {
-    const origin = this.requireValue("APP_ORIGIN").replace(/\/$/u, "");
-
-    if (!origin.startsWith("https://") && !origin.startsWith("http://localhost")) {
-      throw new Error("APP_ORIGIN must be https or localhost.");
-    }
+    const origin = parseAppOrigin(this.requireValue("APP_ORIGIN"));
 
     return `${origin}${path}`;
   }

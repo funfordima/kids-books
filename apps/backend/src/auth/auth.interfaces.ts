@@ -1,7 +1,9 @@
 export type GoogleOAuthConfigKey =
   | "GOOGLE_CLIENT_ID"
   | "GOOGLE_CLIENT_SECRET"
-  | "GOOGLE_CALLBACK_URL";
+  | "GOOGLE_CALLBACK_URL"
+  | "AUTH_SESSION_SECRET"
+  | "APP_ORIGIN";
 
 export interface GoogleOAuthConfigSource {
   getValue(key: GoogleOAuthConfigKey): string | undefined;
@@ -19,13 +21,12 @@ export interface GoogleOAuthReadiness {
 
 export interface GoogleOAuthStartResponse {
   provider: "google";
-  status: "provider-integration-deferred" | "configuration-required";
+  status: "ready" | "configuration-required";
   callbackPath: "/auth/google/callback";
   missingConfiguration: readonly GoogleOAuthConfigKey[];
 }
 
-export interface GoogleOAuthCallbackResponse {
-  provider: "google";
-  status: "session-exchange-not-implemented";
-  authorizationCodeReceived: boolean;
+export interface AuthSessionResponse {
+  userId: string;
+  displayName: string;
 }

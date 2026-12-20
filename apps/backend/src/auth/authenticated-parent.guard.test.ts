@@ -7,6 +7,7 @@ import { UnauthorizedException } from "@nestjs/common";
 import { describe, expect, it } from "vitest";
 import type { AuthenticatedRequest } from "./authenticated-parent";
 import { AuthenticatedParentGuard } from "./authenticated-parent.guard";
+import { SessionService } from "./session.service";
 
 class StubExecutionContext implements ExecutionContext {
   public constructor(private readonly request: AuthenticatedRequest) {}
@@ -48,16 +49,21 @@ class StubExecutionContext implements ExecutionContext {
   }
 }
 
+const sessions = new SessionService({
+  getValue: () => "test-session-secret-0123456789abcdef"
+});
+const createGuard = () => new AuthenticatedParentGuard(sessions);
+
 describe("AuthenticatedParentGuard", () => {
   it("fails closed when no authenticated parent context exists", () => {
     expect(() =>
-      new AuthenticatedParentGuard().canActivate(new StubExecutionContext({}))
+      createGuard().canActivate(new StubExecutionContext({}))
     ).toThrow(UnauthorizedException);
   });
 
   it("allows requests with an authenticated parent context", () => {
     expect(
-      new AuthenticatedParentGuard().canActivate(
+      createGuard().canActivate(
         new StubExecutionContext({
           parent: {
             parentId: "parent-123",
@@ -67,5 +73,26 @@ describe("AuthenticatedParentGuard", () => {
         })
       )
     ).toBe(true);
+  });
+
+  it("builds the parent context from a valid session cookie only", () => {
+    const token = sessions.createToken({
+      parentId: "parent-123",
+      email: "parent@example.local",
+      role: "guardian",
+      displayName: "Parent"
+    });
+    const request: AuthenticatedRequest & { headers: { cookie: string } } = {
+      headers: { cookie: `other=1; kids_books_session=${token}` }
+    };
+
+    expect(createGuard().canActivate(new StubExecutionContext(request))).toBe(
+      true
+    );
+    expect(request.parent).toEqual({
+      parentId: "parent-123",
+      email: "parent@example.local",
+      role: "guardian"
+    });
   });
 });

@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { AuthModule } from "../auth/auth.module";
 import { DatabaseModule } from "../database/database.module";
 import { BillingConfigService } from "./billing.config";
 import { BillingController } from "./billing.controller";
@@ -11,7 +12,7 @@ import {
 } from "./billing.interfaces";
 
 @Module({
-  imports: [DatabaseModule],
+  imports: [AuthModule, DatabaseModule],
   controllers: [BillingController],
   providers: [
     BillingConfigService,
