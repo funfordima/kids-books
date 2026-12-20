@@ -46,10 +46,20 @@ export interface ApprovedPageContent {
   illustrationStyle: BookGenerationConfig["illustrationStyle"];
 }
 
+export interface PictureImagePort {
+  saveImage(input: {
+    bookId: string;
+    pictureId: string;
+    bucket: string;
+    key: string;
+  }): Promise<void>;
+}
+
 export interface ApprovedPageContentPort {
+  /** Resolves `null` when nothing is left to do for this picture. */
   loadApprovedPageForImage(input: {
     bookId: string;
     pageId: string;
     pictureId: string;
-  }): Promise<ApprovedPageContent>;
+  }): Promise<ApprovedPageContent | null>;
 }

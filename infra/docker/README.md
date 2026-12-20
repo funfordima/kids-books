@@ -88,6 +88,41 @@ node --env-file=infra/docker/.env apps/backend/dist/main.js
 are required. Sign-in also needs the database schema applied and a Google OAuth
 client that lists `GOOGLE_CALLBACK_URL` as a redirect URI.
 
+## Run the generation worker
+
+The worker is a separate process that opens no port. It turns queued requests
+into illustrated books. Create the private bucket once (do not enable anonymous
+access):
+
+```powershell
+docker compose --env-file infra/docker/.env -f infra/docker/compose.yaml exec -T minio sh -c 'mc alias set local http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" && mc mb --ignore-existing local/kids-books-private'
+```
+
+With the database schema applied and after `npm run build`:
+
+```powershell
+node --env-file=infra/docker/.env apps/backend/dist/worker.js
+```
+
+| Variable | Worker | Notes |
+| --- | --- | --- |
+| `DATABASE_URL`, `REDIS_URL` | required | |
+| `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | required | The bucket must exist |
+| `S3_ENDPOINT`, `S3_REGION` | optional | Endpoint for MinIO; region defaults to `us-east-1` |
+| `GENERATION_PROVIDERS` | optional | `openai` (default) or `fake` |
+| `OPENAI_API_KEY` | required for `openai` | |
+| `OPENAI_TEXT_MODEL`, `OPENAI_IMAGE_MODEL`, `OPENAI_MODERATION_MODEL` | optional | See `docs/AI_PROVIDER_DECISION.md` |
+| `OPENAI_TIMEOUT_MS`, `OPENAI_IMAGE_TIMEOUT_MS` | optional | 30000 and 120000 |
+| `WORKER_SHUTDOWN_TIMEOUT_MS` | optional | 25000; keep it below the platform's stop grace period |
+
+The worker exits non-zero and names the variable when one is missing or the
+database, Redis or bucket is unreachable. On `SIGTERM` it stops taking jobs and
+waits for active ones; jobs still running after the timeout are redelivered.
+In a container, run it behind an init process (for example `docker run --init`),
+otherwise a signal sent while Node is still loading is ignored.
+
+The signed image URLs use `S3_ENDPOINT`, so it must be reachable by the browser.
+
 ## Persistence and lifecycle
 
 PostgreSQL data, Redis append-only data, and MinIO objects use the named volumes

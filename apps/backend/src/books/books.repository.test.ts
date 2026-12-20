@@ -183,7 +183,7 @@ describe("PrismaBooksRepository", () => {
     );
   });
 
-  it("reads one owned book without prompts or storage fields", async () => {
+  it("reads one owned book without prompts or generation internals", async () => {
     const { prisma, repository } = createPrisma();
 
     await expect(
@@ -217,7 +217,7 @@ describe("PrismaBooksRepository", () => {
       where: { id: "book-1", userId: "parent-1" }
     });
     expect(JSON.stringify(query)).not.toMatch(
-      /prompt|moderation|storage|imageUrl|illustrationDescription|storyText/u
+      /prompt|moderation|imageUrl|illustrationDescription|storyText/u
     );
   });
 });

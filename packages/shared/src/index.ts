@@ -189,5 +189,7 @@ export interface BookDetail extends LibraryBook {
     pageNumber: number;
     text: string;
     imageState: BookImageState;
+    /** Short-lived signed URL, present once the image is ready. */
+    imageUrl?: string;
   }[];
 }

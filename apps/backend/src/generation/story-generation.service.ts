@@ -17,9 +17,38 @@ import {
 import type {
   ApprovedStoryPersistencePort,
   ModerationPort,
+  SavedStoryPage,
   StoryTextGenerationPort
 } from "./provider.ports";
 import { parseGeneratedStory } from "./story.schema";
+
+/** Job IDs are derived from picture IDs, so repeating this adds no duplicates. */
+export const enqueuePictureJobs = (
+  queue: GenerationQueueProducer,
+  book: { userId: string; bookId: string; correlationId: string },
+  pages: readonly SavedStoryPage[]
+): Promise<readonly string[]> =>
+  Promise.all(
+    pages.map((page) =>
+      queue
+        .enqueuePicture({
+          kind: "picture-generation",
+          version: GENERATION_QUEUE_VERSION,
+          operationVersion: "v1",
+          userId: book.userId,
+          bookId: book.bookId,
+          pageId: page.pageId,
+          pictureId: page.pictureId,
+          correlationId: book.correlationId
+        })
+        .then((job) => job.id)
+    )
+  ).catch(() => {
+    throw createRetryableGenerationError(
+      "GENERATION_QUEUE_FAILED",
+      "Picture jobs could not be enqueued."
+    );
+  });
 
 @Injectable()
 export class StoryGenerationService {
@@ -61,27 +90,7 @@ export class StoryGenerationService {
       );
     }
 
-    const pictureJobs = await Promise.all(
-      savedPages.map((page) =>
-        this.queue
-          .enqueuePicture({
-            kind: "picture-generation",
-            version: GENERATION_QUEUE_VERSION,
-            operationVersion: "v1",
-            userId: config.userId,
-            bookId: config.bookId,
-            pageId: page.pageId,
-            pictureId: page.pictureId,
-            correlationId: config.correlationId
-          })
-          .then((job) => job.id)
-      )
-    ).catch(() => {
-      throw createRetryableGenerationError(
-        "GENERATION_QUEUE_FAILED",
-        "Picture jobs could not be enqueued."
-      );
-    });
+    const pictureJobs = await enqueuePictureJobs(this.queue, config, savedPages);
 
     return { bookId: config.bookId, pictureJobs };
   }
@@ -117,7 +126,12 @@ export class StoryGenerationService {
 
     try {
       result = await this.moderation.moderateText(input);
-    } catch {
+    } catch (error) {
+      // Keeps the provider's code, so a rejected request is not retried.
+      if (error instanceof GenerationPipelineError) {
+        throw error;
+      }
+
       throw createRetryableGenerationError(
         "GENERATION_PROVIDER_UNAVAILABLE",
         "Moderation could not be completed."

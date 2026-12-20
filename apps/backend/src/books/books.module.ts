@@ -3,8 +3,9 @@ import { AuthModule } from "../auth/auth.module";
 import { BillingModule } from "../billing/billing.module";
 import { DatabaseModule } from "../database/database.module";
 import { JobsModule } from "../jobs/jobs.module";
+import { createImageUrlSigner } from "../storage/object-storage";
 import { BooksController } from "./books.controller";
-import { BOOKS_REPOSITORY } from "./books.interfaces";
+import { BOOK_IMAGE_URLS, BOOKS_REPOSITORY } from "./books.interfaces";
 import { PrismaBooksRepository } from "./books.repository";
 import { BooksService } from "./books.service";
 
@@ -13,7 +14,8 @@ import { BooksService } from "./books.service";
   controllers: [BooksController],
   providers: [
     BooksService,
-    { provide: BOOKS_REPOSITORY, useClass: PrismaBooksRepository }
+    { provide: BOOKS_REPOSITORY, useClass: PrismaBooksRepository },
+    { provide: BOOK_IMAGE_URLS, useFactory: () => createImageUrlSigner() }
   ],
   exports: [BooksService]
 })

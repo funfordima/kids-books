@@ -49,12 +49,25 @@ export const loadRedisQueueConfig = (
     );
   }
 
+  // URL keeps credentials percent-encoded; Redis needs them as written.
+  const credential = (value: string): string | undefined => {
+    try {
+      return decodeURIComponent(value) || undefined;
+    } catch {
+      throw new QueuePipelineError(
+        "QUEUE_CONFIG_INVALID",
+        "Redis queue configuration is invalid.",
+        false
+      );
+    }
+  };
+
   return {
     url: result.data.REDIS_URL,
     host: parsedUrl.hostname,
     port: Number(parsedUrl.port || 6379),
-    username: parsedUrl.username || undefined,
-    password: parsedUrl.password || undefined,
+    username: credential(parsedUrl.username),
+    password: credential(parsedUrl.password),
     db
   };
 };

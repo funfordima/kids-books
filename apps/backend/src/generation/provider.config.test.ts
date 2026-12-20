@@ -8,7 +8,8 @@ describe("OpenAI provider configuration", () => {
       textModel: "gpt-5.1",
       imageModel: "gpt-image-1",
       moderationModel: "omni-moderation-latest",
-      timeoutMs: 30000
+      timeoutMs: 30000,
+      imageTimeoutMs: 120000
     });
   });
 

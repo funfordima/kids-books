@@ -126,6 +126,20 @@ describe("generation queue contracts", () => {
     ).toThrow("Redis queue configuration is invalid.");
   });
 
+  it("percent-decodes Redis credentials for every connection", () => {
+    const config = loadRedisQueueConfig({
+      REDIS_URL: "redis://us%40er:p%40ss%23%3A%2F@localhost:6379"
+    });
+
+    expect(config).toMatchObject({ username: "us@er", password: "p@ss#:/" });
+    expect(createWorkerOptions(config, 1).connection).toMatchObject({
+      password: "p@ss#:/"
+    });
+    expect(() =>
+      loadRedisQueueConfig({ REDIS_URL: "redis://:%zz@localhost:6379" })
+    ).toThrow("Redis queue configuration is invalid.");
+  });
+
   it("enqueues book and picture work to separate queues", async () => {
     const bookQueue = createFakeQueue<BookGenerationPayload>("generation.book");
     const pictureQueue = createFakeQueue<PictureGenerationPayload>(

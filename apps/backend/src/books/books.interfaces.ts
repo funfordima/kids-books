@@ -4,6 +4,7 @@ import type { BookGenerationPayload } from "../jobs/queue.payloads";
 import type { StoredJobState } from "./book-status";
 
 export const BOOKS_REPOSITORY = Symbol("BOOKS_REPOSITORY");
+export const BOOK_IMAGE_URLS = Symbol("BOOK_IMAGE_URLS");
 
 export interface BooksModuleStatus {
   resource: "books";
@@ -39,6 +40,8 @@ export interface BookDetailRecord extends BookRecord {
     readonly pageNumber: number;
     readonly textContent: string;
     readonly pictureStatus: PictureStatus | undefined;
+    /** Private object location; never returned to parents as stored. */
+    readonly image?: { readonly bucket: string; readonly key: string };
   }[];
 }
 

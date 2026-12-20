@@ -152,7 +152,9 @@ export class PrismaBooksRepository implements BooksRepository {
           select: {
             pageNumber: true,
             textContent: true,
-            picture: { select: { status: true } }
+            picture: {
+              select: { status: true, storageBucket: true, storageKey: true }
+            }
           }
         }
       }
@@ -169,7 +171,11 @@ export class PrismaBooksRepository implements BooksRepository {
       job: jobs[0],
       pages: pages.map(({ picture, ...page }) => ({
         ...page,
-        pictureStatus: picture?.status
+        pictureStatus: picture?.status,
+        image:
+          picture?.storageBucket && picture.storageKey
+            ? { bucket: picture.storageBucket, key: picture.storageKey }
+            : undefined
       }))
     };
   }
