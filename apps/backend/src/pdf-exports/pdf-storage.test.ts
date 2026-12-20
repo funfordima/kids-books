@@ -1,150 +1,128 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { ServiceUnavailableException } from "@nestjs/common";
-import { describe, expect, it } from "vitest";
-import { PdfExportConfigService } from "./pdf-export.config";
-import { DeferredPrivatePdfStorage } from "./pdf-storage";
+import { describe, expect, it, vi } from "vitest";
+import { ObjectPdfStorage } from "./pdf-storage";
 
-const withEnv = async <T>(
-  values: Readonly<Record<string, string | undefined>>,
-  work: () => Promise<T>
-): Promise<T> => {
-  const previous = new Map<string, string | undefined>();
-  Object.entries(values).forEach(([key, value]) => {
-    previous.set(key, process.env[key]);
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  });
-
-  try {
-    return await work();
-  } finally {
-    previous.forEach((value, key) => {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    });
-  }
+const bytes = Buffer.from("%PDF-1.7\nok");
+const location = {
+  bucket: "kids-books-private",
+  key: "users/u/books/b/pdf/file.pdf"
+};
+const upload = {
+  ...location,
+  bytes,
+  sha256: createHash("sha256").update(bytes).digest("hex"),
+  contentType: "application/pdf" as const,
+  contentDisposition: 'attachment; filename="book.pdf"'
+};
+const download = {
+  ...location,
+  byteSize: bytes.length,
+  contentDisposition: upload.contentDisposition,
+  expiresInSeconds: 300
 };
 
-describe("DeferredPrivatePdfStorage", () => {
-  it("fails closed until an explicit local storage root is configured", async () => {
-    await withEnv({ PDF_EXPORT_LOCAL_STORAGE_DIR: undefined }, async () => {
-      const storage = new DeferredPrivatePdfStorage(new PdfExportConfigService());
+const makeStore = () => ({
+  bucket: location.bucket,
+  putObject: vi.fn().mockResolvedValue(location),
+  getObject: vi.fn(),
+  getObjectSize: vi.fn().mockResolvedValue(bytes.length),
+  deleteObject: vi.fn().mockResolvedValue(undefined),
+  createSignedReadUrl: vi.fn().mockResolvedValue("https://signed.example/file")
+});
 
-      await expect(
-        storage.uploadPrivatePdf({
-          bucket: "kids-books-private",
-          key: "users/u/books/b/pdf/file.pdf",
-          bytes: Buffer.from("%PDF-1.7"),
-          sha256: "bad",
-          contentType: "application/pdf",
-          contentDisposition: 'attachment; filename="book.pdf"'
-        })
-      ).rejects.toThrow(ServiceUnavailableException);
+describe("ObjectPdfStorage", () => {
+  it("fails closed without configured storage", async () => {
+    const storage = new ObjectPdfStorage(null);
+
+    expect(() => storage.bucket).toThrow(ServiceUnavailableException);
+    await expect(storage.uploadPrivatePdf(upload)).rejects.toThrow(
+      ServiceUnavailableException
+    );
+    await expect(storage.createSignedDownload(download)).rejects.toThrow(
+      ServiceUnavailableException
+    );
+  });
+
+  it("stores the disposition and checksum with the object", async () => {
+    const store = makeStore();
+
+    await new ObjectPdfStorage(store).uploadPrivatePdf(upload);
+
+    expect(store.putObject).toHaveBeenCalledWith({
+      key: location.key,
+      bytes,
+      contentType: "application/pdf",
+      contentDisposition: upload.contentDisposition,
+      sha256: upload.sha256
     });
   });
 
-  it("stores private PDFs by bucket/key and returns a short-lived private URL", async () => {
-    const root = await mkdtemp(join(tmpdir(), "pdf-storage-"));
-    const bytes = Buffer.from("%PDF-1.7\nok");
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
+  it("signs a short-lived URL only for the stored size, without the filename", async () => {
+    const store = makeStore();
+    const storage = new ObjectPdfStorage(store);
 
-    await withEnv(
-      {
-        PDF_EXPORT_LOCAL_STORAGE_DIR: root,
-        PDF_EXPORT_DOWNLOAD_BASE_URL: "https://download.example/private",
-        PDF_EXPORT_DOWNLOAD_SIGNING_SECRET: "local-test-signing-secret"
-      },
-      async () => {
-        const storage = new DeferredPrivatePdfStorage(
-          new PdfExportConfigService()
-        );
-        const bucket = "kids-books-private";
-        const key = "users/u/books/b/pdf/file.pdf";
+    await expect(storage.createSignedDownload(download)).resolves.toEqual({
+      url: "https://signed.example/file",
+      expiresInSeconds: 300,
+      contentDisposition: upload.contentDisposition
+    });
+    expect(store.createSignedReadUrl).toHaveBeenCalledWith(location, 300);
 
-        await storage.uploadPrivatePdf({
-          bucket,
-          key,
-          bytes,
-          sha256,
-          contentType: "application/pdf",
-          contentDisposition: 'attachment; filename="book.pdf"'
-        });
-
-        await expect(
-          readFile(
-            join(root, bucket, "users", "u", "books", "b", "pdf", "file.pdf")
-          )
-        ).resolves.toEqual(bytes);
-        const download = await storage.createSignedDownload({
-          bucket,
-          key,
-          contentDisposition: 'attachment; filename="book.pdf"',
-          expiresInSeconds: 300
-        });
-
-        expect(download.url).toMatch(
-          /^https:\/\/download\.example\/private\/pdf-exports\/kids-books-private\/users%2Fu%2Fbooks%2Fb%2Fpdf%2Ffile\.pdf\?expires=\d+&signature=[a-f0-9]{64}$/u
-        );
-        expect(download.expiresInSeconds).toBe(300);
-        expect(download.contentDisposition).toBe(
-          'attachment; filename="book.pdf"'
-        );
-
-        await storage.deleteObject(bucket, key);
-        await expect(
-          storage.createSignedDownload({
-            bucket,
-            key,
-            contentDisposition: 'attachment; filename="book.pdf"',
-            expiresInSeconds: 300
-          })
-        ).rejects.toThrow(ServiceUnavailableException);
-      }
-    );
+    for (const size of [null, bytes.length + 1]) {
+      store.getObjectSize.mockResolvedValueOnce(size);
+      await expect(storage.createSignedDownload(download)).rejects.toThrow(
+        ServiceUnavailableException
+      );
+    }
+    expect(store.createSignedReadUrl).toHaveBeenCalledOnce();
   });
 
-  it("rejects checksum mismatches and path traversal", async () => {
-    const root = await mkdtemp(join(tmpdir(), "pdf-storage-"));
+  it("reports unreachable storage as unavailable", async () => {
+    const store = makeStore();
+    store.getObjectSize.mockRejectedValueOnce(new Error("ECONNREFUSED"));
 
-    await withEnv(
-      {
-        PDF_EXPORT_LOCAL_STORAGE_DIR: root,
-        PDF_EXPORT_DOWNLOAD_SIGNING_SECRET: "local-test-signing-secret"
-      },
-      async () => {
-        const storage = new DeferredPrivatePdfStorage(
-          new PdfExportConfigService()
-        );
+    await expect(
+      new ObjectPdfStorage(store).createSignedDownload(download)
+    ).rejects.toThrow(ServiceUnavailableException);
+    expect(store.createSignedReadUrl).not.toHaveBeenCalled();
+  });
 
-        await expect(
-          storage.uploadPrivatePdf({
-            bucket: "kids-books-private",
-            key: "users/u/books/b/pdf/file.pdf",
-            bytes: Buffer.from("%PDF-1.7"),
-            sha256: "0".repeat(64),
-            contentType: "application/pdf",
-            contentDisposition: 'attachment; filename="book.pdf"'
-          })
-        ).rejects.toThrow(ServiceUnavailableException);
+  it("deletes the object", async () => {
+    const store = makeStore();
 
-        await expect(
-          storage.createSignedDownload({
-            bucket: "kids-books-private",
-            key: "../file.pdf",
-            contentDisposition: 'attachment; filename="book.pdf"',
-            expiresInSeconds: 300
-          })
-        ).rejects.toThrow(ServiceUnavailableException);
-      }
-    );
+    await new ObjectPdfStorage(store).deleteObject(location.bucket, location.key);
+
+    expect(store.deleteObject).toHaveBeenCalledWith(location);
+  });
+
+  it.each([
+    ["another bucket", { bucket: "other-bucket" }],
+    ["a traversal key", { key: "users/u/../x.pdf" }],
+    ["a key outside users/", { key: "pictures/x.pdf" }]
+  ])("rejects %s", async (_label, change) => {
+    const store = makeStore();
+    const storage = new ObjectPdfStorage(store);
+
+    await expect(
+      storage.uploadPrivatePdf({ ...upload, ...change })
+    ).rejects.toThrow(ServiceUnavailableException);
+    await expect(
+      storage.createSignedDownload({ ...download, ...change })
+    ).rejects.toThrow(ServiceUnavailableException);
+    expect(store.putObject).not.toHaveBeenCalled();
+    expect(store.getObjectSize).not.toHaveBeenCalled();
+  });
+
+  it("rejects a checksum mismatch", async () => {
+    const store = makeStore();
+
+    await expect(
+      new ObjectPdfStorage(store).uploadPrivatePdf({
+        ...upload,
+        sha256: "0".repeat(64)
+      })
+    ).rejects.toThrow(ServiceUnavailableException);
+    expect(store.putObject).not.toHaveBeenCalled();
   });
 });

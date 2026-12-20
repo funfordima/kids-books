@@ -44,6 +44,9 @@ export interface PdfExportRecord {
   readonly contentDisposition: string | null;
 }
 
+/** Injection token for the private store, `null` when it is not configured. */
+export const PDF_OBJECT_STORE = Symbol("PDF_OBJECT_STORE");
+
 export interface PdfExportRepository {
   findReadyBookSnapshot(
     parent: AuthenticatedParentContext,
@@ -99,7 +102,7 @@ export interface PdfAssetLoader {
   loadImage(
     image: PdfExportImageReference,
     limits: PdfExportLimits
-  ): Promise<PdfLoadedImage | "fallback">;
+  ): Promise<PdfLoadedImage>;
 }
 
 export interface PdfLoadedImage {
@@ -171,6 +174,7 @@ export interface PdfDownloadInput {
   readonly bucket: string;
   readonly key: string;
   readonly contentDisposition: string;
+  readonly byteSize: number;
   readonly expiresInSeconds: number;
 }
 

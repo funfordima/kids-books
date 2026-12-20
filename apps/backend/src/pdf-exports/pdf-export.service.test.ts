@@ -8,7 +8,7 @@ import {
 } from "@nestjs/common";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BillingService } from "../billing/billing.service";
-import type { DeferredPdfAssetLoader } from "./pdf-asset-loader";
+import type { StoredPdfAssetLoader } from "./pdf-asset-loader";
 import { PdfExportConfigService } from "./pdf-export.config";
 import type {
   MarkPdfExportReadyInput,
@@ -20,7 +20,7 @@ import { PDF_LAYOUT_VERSION } from "./pdf-export.interfaces";
 import type { PrismaPdfExportRepository } from "./pdf-export.repository";
 import { PdfExportService } from "./pdf-export.service";
 import type { HardenedPuppeteerPdfRenderer } from "./pdf-renderer";
-import type { DeferredPrivatePdfStorage } from "./pdf-storage";
+import type { ObjectPdfStorage } from "./pdf-storage";
 
 const parent = {
   parentId: "11111111-1111-4111-8111-111111111111",
@@ -146,9 +146,9 @@ const withEnv = async <T>(
 describe("PdfExportService", () => {
   let repository: PrismaPdfExportRepository;
   let billingService: BillingService;
-  let assetLoader: DeferredPdfAssetLoader;
+  let assetLoader: StoredPdfAssetLoader;
   let renderer: HardenedPuppeteerPdfRenderer;
-  let storage: DeferredPrivatePdfStorage;
+  let storage: ObjectPdfStorage;
   let service: PdfExportService;
 
   beforeEach(() => {
@@ -157,12 +157,17 @@ describe("PdfExportService", () => {
       assertCanGenerate: vi.fn().mockResolvedValue(undefined)
     } as unknown as BillingService;
     assetLoader = {
-      loadImage: vi.fn().mockResolvedValue("fallback")
-    } as unknown as DeferredPdfAssetLoader;
+      loadImage: vi.fn().mockResolvedValue({
+        mimeType: "image/png",
+        bytes: Buffer.from("image-bytes"),
+        altText: "A child looking at the moon"
+      })
+    } as unknown as StoredPdfAssetLoader;
     renderer = {
       render: vi.fn().mockResolvedValue(Buffer.from("%PDF-1.7\nok"))
     } as unknown as HardenedPuppeteerPdfRenderer;
     storage = {
+      bucket: "kids-books-private",
       uploadPrivatePdf: vi.fn().mockResolvedValue(undefined),
       createSignedDownload: vi.fn().mockResolvedValue({
         url: "https://signed.example/download",
@@ -170,7 +175,7 @@ describe("PdfExportService", () => {
         contentDisposition: 'attachment; filename="mia-saves-the-moon.pdf"'
       }),
       deleteObject: vi.fn().mockResolvedValue(undefined)
-    } as unknown as DeferredPrivatePdfStorage;
+    } as unknown as ObjectPdfStorage;
     service = new PdfExportService(
       new PdfExportConfigService(),
       repository,
@@ -312,6 +317,15 @@ describe("PdfExportService", () => {
       uploadInput?.key
     );
     expect(storage.deleteObject).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the sanitized error when cleanup also fails", async () => {
+    vi.mocked(storage.uploadPrivatePdf).mockRejectedValueOnce(new Error("down"));
+    vi.mocked(storage.deleteObject).mockRejectedValueOnce(new Error("still down"));
+
+    await expect(service.createExport(parent, bookId)).rejects.toThrow(
+      "PDF export failed."
+    );
   });
 
   it("does not delete another worker's object when failed transition loses the claim", async () => {

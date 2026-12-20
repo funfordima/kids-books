@@ -1,43 +1,45 @@
-import { Inject, Injectable, ServiceUnavailableException } from "@nestjs/common";
-import { readFile } from "node:fs/promises";
-import { join, normalize, resolve, sep } from "node:path";
-import { PdfExportConfigService } from "./pdf-export.config";
-import type {
-  PdfAssetLoader,
-  PdfExportImageReference,
-  PdfExportLimits,
-  PdfLoadedImage
+import {
+  Inject,
+  Injectable,
+  Optional,
+  ServiceUnavailableException
+} from "@nestjs/common";
+import type { PrivateObjectStore } from "../storage/object-storage";
+import {
+  PDF_OBJECT_STORE,
+  type PdfAssetLoader,
+  type PdfExportImageReference,
+  type PdfExportLimits,
+  type PdfLoadedImage
 } from "./pdf-export.interfaces";
 
+/**
+ * Reads page images from private storage. A recorded image that cannot be used
+ * fails the export: a placeholder would otherwise be cached as the finished PDF.
+ */
 @Injectable()
-export class DeferredPdfAssetLoader implements PdfAssetLoader {
+export class StoredPdfAssetLoader implements PdfAssetLoader {
   public constructor(
-    @Inject(PdfExportConfigService)
-    private readonly config: PdfExportConfigService
+    @Optional()
+    @Inject(PDF_OBJECT_STORE)
+    private readonly store: PrivateObjectStore | null = null
   ) {}
 
   public async loadImage(
     image: PdfExportImageReference,
     limits: PdfExportLimits
-  ): Promise<PdfLoadedImage | "fallback"> {
-    const root = this.config.getLocalStorageRoot();
-    if (!root) {
-      return "fallback";
+  ): Promise<PdfLoadedImage> {
+    if (!this.store || image.bucket !== this.store.bucket) {
+      throw new ServiceUnavailableException("PDF image storage is not available.");
     }
 
-    const filePath = this.resolvePrivateObjectPath(root, image.bucket, image.key);
-    const bytes = await readFile(filePath).catch(() => null);
-    if (!bytes) {
-      return "fallback";
-    }
-
-    if (bytes.length === 0 || bytes.length > limits.maxImageBytes) {
-      throw new ServiceUnavailableException("PDF image input exceeded limits.");
-    }
-
+    const bytes = await this.store.getObject(
+      { bucket: image.bucket, key: image.key },
+      limits.maxImageBytes
+    );
     const mimeType = this.detectImageMimeType(bytes);
     if (!mimeType) {
-      return "fallback";
+      throw new ServiceUnavailableException("PDF image type is not supported.");
     }
 
     const dimensions = this.readImageDimensions(bytes, mimeType);
@@ -207,47 +209,5 @@ export class DeferredPdfAssetLoader implements PdfAssetLoader {
 
   private validDimensions(width: number, height: number): boolean {
     return width > 0 && height > 0;
-  }
-
-  private resolvePrivateObjectPath(
-    root: string,
-    bucket: string,
-    key: string
-  ): string {
-    const safeBucket = this.validateSegment(bucket, "bucket");
-    const safeKey = this.validateObjectKey(key);
-    const resolvedRoot = resolve(root);
-    const candidate = resolve(join(resolvedRoot, safeBucket, safeKey));
-
-    if (
-      candidate !== resolvedRoot &&
-      !candidate.startsWith(`${resolvedRoot}${sep}`)
-    ) {
-      throw new ServiceUnavailableException("PDF asset path validation failed.");
-    }
-
-    return candidate;
-  }
-
-  private validateSegment(value: string, label: string): string {
-    if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/u.test(value)) {
-      throw new ServiceUnavailableException(`PDF ${label} validation failed.`);
-    }
-
-    return value;
-  }
-
-  private validateObjectKey(value: string): string {
-    const normalized = normalize(value).replaceAll("\\", "/");
-    if (
-      normalized.startsWith("/") ||
-      normalized.includes("../") ||
-      normalized === ".." ||
-      !/^[A-Za-z0-9._/-]+$/u.test(normalized)
-    ) {
-      throw new ServiceUnavailableException("PDF object key validation failed.");
-    }
-
-    return normalized;
   }
 }
