@@ -8,6 +8,10 @@ import type {
 import type { BookGenerationConfig } from "./book-config";
 import { buildImagePrompt } from "./prompt-builder";
 import type {
+  QueuedBookJob,
+  QueuedBookStore
+} from "./queue-reconciliation";
+import type {
   ApprovedPageContent,
   ApprovedPageContentPort,
   ApprovedStoryPersistencePort,
@@ -30,7 +34,8 @@ export class PrismaGenerationRepository
     ApprovedStoryPersistencePort,
     ApprovedPageContentPort,
     PictureImagePort,
-    GeneratingBookPort
+    GeneratingBookPort,
+    QueuedBookStore
 {
   public constructor(private readonly prisma: PrismaService) {}
 
@@ -364,6 +369,60 @@ export class PrismaGenerationRepository
     }
 
     return failed;
+  }
+
+  public async listQueuedBookJobs(input: {
+    createdBefore: Date;
+    afterId: string | undefined;
+    take: number;
+  }): Promise<readonly QueuedBookJob[]> {
+    const jobs = await this.prisma.job.findMany({
+      where: {
+        type: BOOK_JOB,
+        status: "QUEUED",
+        externalJobId: { not: null },
+        createdAt: { lt: input.createdBefore },
+        book: { status: UNFINISHED_BOOK },
+        ...(input.afterId ? { id: { gt: input.afterId } } : {})
+      },
+      orderBy: { id: "asc" },
+      take: input.take,
+      select: { id: true, bookId: true, externalJobId: true }
+    });
+
+    return jobs.flatMap(({ id, bookId, externalJobId }) =>
+      bookId && externalJobId ? [{ id, bookId, externalJobId }] : []
+    );
+  }
+
+  public failQueuedBook(input: {
+    bookId: string;
+    jobId: string;
+    errorCode: string;
+  }): Promise<boolean> {
+    return this.transaction(async (tx) => {
+      await this.lockBook(tx, input.bookId);
+      // A worker that claimed the job meanwhile wins.
+      const failed = await tx.job.updateMany({
+        where: {
+          id: input.jobId,
+          status: "QUEUED",
+          book: { status: UNFINISHED_BOOK }
+        },
+        data: { status: "FAILED", errorCode: input.errorCode }
+      });
+
+      if (failed.count === 0) {
+        return false;
+      }
+
+      await tx.book.update({
+        where: { id: input.bookId },
+        data: { status: "FAILED" }
+      });
+
+      return true;
+    });
   }
 
   private idleSince(cutoff: Date): Prisma.BookWhereInput {

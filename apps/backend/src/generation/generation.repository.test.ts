@@ -17,7 +17,7 @@ const setup = () => {
   const prisma = {
     $transaction: vi.fn((run: (client: typeof tx) => unknown) => run(tx)),
     book: { findFirst: vi.fn(), findMany: vi.fn() },
-    job: { updateMany: vi.fn() },
+    job: { updateMany: vi.fn(), findMany: vi.fn() },
     picture: {
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       findUnique: vi.fn()
@@ -190,6 +190,31 @@ describe("PrismaGenerationRepository", () => {
       illustrationDescription: "scene",
       illustrationStyle: "crayon"
     });
+  });
+
+  it("lists confirmed queued jobs and fails one only while still queued", async () => {
+    const { tx, prisma, repository } = setup();
+    prisma.job.findMany.mockResolvedValue([
+      { id: "job-1", bookId: "book-1", externalJobId: "queue-1" }
+    ]);
+    const target = { bookId: "book-1", jobId: "job-1", errorCode: "X" };
+    tx.job.updateMany
+      .mockResolvedValueOnce({ count: 0 })
+      .mockResolvedValue({ count: 1 });
+
+    await expect(
+      repository.listQueuedBookJobs({
+        createdBefore: new Date(),
+        afterId: "job-0",
+        take: 10
+      })
+    ).resolves.toHaveLength(1);
+    await expect(repository.failQueuedBook(target)).resolves.toBe(false);
+    expect(tx.book.update).not.toHaveBeenCalled();
+    await expect(repository.failQueuedBook(target)).resolves.toBe(true);
+    expect(tx.book.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: "FAILED" } })
+    );
   });
 
   it("completes the job and fails stale books with a safe code", async () => {

@@ -12,6 +12,7 @@ import {
   createWorkerOptions
 } from "../jobs/queue.config";
 import {
+  BOOK_GENERATION_QUEUE,
   DEFAULT_BOOK_WORKER_CONCURRENCY,
   DEFAULT_PICTURE_WORKER_CONCURRENCY,
   PICTURE_GENERATION_QUEUE
@@ -19,6 +20,7 @@ import {
 import type { GenerationQueueLifecyclePort } from "../jobs/queue.lifecycle";
 import {
   generationJobPayloadSchema,
+  type BookGenerationPayload,
   type PictureGenerationPayload
 } from "../jobs/queue.payloads";
 import { S3ObjectStorage } from "../storage/object-storage";
@@ -26,11 +28,13 @@ import { BookGenerationProcessor } from "./book-generation.processor";
 import { PersistingGenerationQueueLifecycle } from "./generation.lifecycle";
 import { PrismaGenerationRepository } from "./generation.repository";
 import { PictureGenerationProcessor } from "./picture-generation.processor";
+import { reconcileQueuedBooks } from "./queue-reconciliation";
 import { StoryGenerationService } from "./story-generation.service";
 import type { WorkerConfig } from "./worker.config";
 
 const STARTUP_TIMEOUT_MS = 10_000;
 const STALE_CHECK_INTERVAL_MS = 60_000;
+const QUEUED_CHECK_INTERVAL_MS = 30_000;
 export const STALE_BOOK_MS = 30 * 60_000;
 
 // Log fixed messages and identifiers only: errors can quote the story config.
@@ -105,6 +109,11 @@ export const startGenerationWorker = async (
     createProducerQueueOptions(config.redis)
   );
   pictureQueue.on("error", () => undefined);
+  const bookQueue = new Queue<BookGenerationPayload>(
+    BOOK_GENERATION_QUEUE,
+    createProducerQueueOptions(config.redis)
+  );
+  bookQueue.on("error", () => undefined);
 
   await reachable(
     prisma.$queryRaw`SELECT 1`,
@@ -115,13 +124,13 @@ export const startGenerationWorker = async (
     "S3_BUCKET: the bucket is not reachable with the S3 settings."
   );
   await reachable(
-    pictureQueue.waitUntilReady(),
+    Promise.all([pictureQueue.waitUntilReady(), bookQueue.waitUntilReady()]),
     "REDIS_URL: Redis is not reachable."
   );
 
   const repository = new PrismaGenerationRepository(prisma);
   const lifecycle = new PersistingGenerationQueueLifecycle(repository);
-  const producer = new GenerationQueueProducer(undefined, pictureQueue);
+  const producer = new GenerationQueueProducer(bookQueue, pictureQueue);
   const { moderation, stories, images } = config.providers;
   const workers: Worker[] = [
     createBookGenerationWorker(
@@ -167,8 +176,29 @@ export const startGenerationWorker = async (
       })
       .catch(() => logger.error("The stale book check failed."));
   };
+  let reconciling = false;
+  // Also at startup, so books stranded before a restart are settled.
+  const checkQueuedBooks = (): void => {
+    if (reconciling) {
+      return;
+    }
+
+    reconciling = true;
+    void reconcileQueuedBooks(repository, bookQueue)
+      .then((count) => {
+        if (count > 0) {
+          logger.warn(`Failed ${count} queued books whose job is gone.`);
+        }
+      })
+      .catch(() => logger.error("The queued book check failed."))
+      .finally(() => {
+        reconciling = false;
+      });
+  };
   checkStaleBooks();
+  checkQueuedBooks();
   const staleTimer = setInterval(checkStaleBooks, STALE_CHECK_INTERVAL_MS);
+  const queuedTimer = setInterval(checkQueuedBooks, QUEUED_CHECK_INTERVAL_MS);
 
   await Promise.all(workers.map((worker) => worker.waitUntilReady()));
   logger.log("Book and picture workers are consuming jobs.");
@@ -176,6 +206,7 @@ export const startGenerationWorker = async (
   return {
     async stop() {
       clearInterval(staleTimer);
+      clearInterval(queuedTimer);
 
       try {
         await within(

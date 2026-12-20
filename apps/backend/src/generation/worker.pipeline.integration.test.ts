@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { Queue } from "bullmq";
+import { Queue, type Job } from "bullmq";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PrismaBooksRepository } from "../books/books.repository";
 import type { BooksService } from "../books/books.service";
 import type { PrismaService } from "../database/prisma.service";
 import type { GenerationQueueProducer } from "../jobs/generation-queue.producer";
+import type { BookGenerationPayload } from "../jobs/queue.payloads";
 import type { GenerationWorkerRuntime } from "./worker.runtime";
 
 // Opt-in: needs disposable PostgreSQL (migrated), Redis and an existing S3
@@ -36,6 +37,7 @@ describe.skipIf(!env.DATABASE_URL)("generation worker pipeline", () => {
   let producer: GenerationQueueProducer;
   let worker: GenerationWorkerRuntime;
   const parentId = randomUUID();
+  const extraParents: string[] = [];
   const parent = {
     parentId,
     email: "parent@example.test",
@@ -84,7 +86,9 @@ describe.skipIf(!env.DATABASE_URL)("generation worker pipeline", () => {
   afterAll(async () => {
     await worker?.stop();
     await producer?.onApplicationShutdown();
-    await prisma?.user.deleteMany({ where: { id: parentId } });
+    await prisma?.user.deleteMany({
+      where: { id: { in: [parentId, ...extraParents] } }
+    });
     await prisma?.$disconnect();
   }, 30_000);
 
@@ -278,6 +282,139 @@ describe.skipIf(!env.DATABASE_URL)("generation worker pipeline", () => {
       prisma.book.findUniqueOrThrow({ where: { id: moving.bookId } })
     ).resolves.toMatchObject({ status: "GENERATING" });
   }, 60_000);
+
+  /** A confirmed book job, old enough to be reconciled. */
+  const submitAged = async (): Promise<string> => {
+    // A parent of its own, clear of the monthly limit.
+    const owner = { ...parent, parentId: randomUUID() };
+    extraParents.push(owner.parentId);
+    await prisma.user.create({
+      data: {
+        id: owner.parentId,
+        email: `${owner.parentId}@example.test`
+      }
+    });
+    const { bookId } = await service.createBook(owner, request);
+    await prisma.job.updateMany({
+      where: { bookId },
+      data: { createdAt: new Date(Date.now() - 120_000) }
+    });
+    return bookId;
+  };
+  const stored = (bookId: string) =>
+    prisma.book.findUniqueOrThrow({
+      where: { id: bookId },
+      select: {
+        status: true,
+        jobs: { select: { status: true, errorCode: true } }
+      }
+    });
+  const stranded = { status: "DRAFT", jobs: [{ status: "QUEUED" }] };
+
+  // These stop the shared worker, so they stay last.
+  it("settles a book whose attempts ran out while the database was down", async () => {
+    const { Worker } = await import("bullmq");
+    const { PrismaService: Database } = await import(
+      "../database/prisma.service"
+    );
+    const { processBookGenerationJob } = await import(
+      "../jobs/generation-worker.factory"
+    );
+    const { PrismaGenerationRepository } = await import(
+      "./generation.repository"
+    );
+    const { PersistingGenerationQueueLifecycle } = await import(
+      "./generation.lifecycle"
+    );
+    const { loadWorkerConfig } = await import("./worker.config");
+    const { startGenerationWorker } = await import("./worker.runtime");
+    await worker.stop();
+
+    // A worker process whose database is unreachable.
+    const down = new Database("postgresql://x:dummy@127.0.0.1:1/x");
+    const lifecycle = new PersistingGenerationQueueLifecycle(
+      new PrismaGenerationRepository(down)
+    );
+    const bookId = await submitAged();
+    const outage = new Worker(
+      "generation.book",
+      (job: Job<BookGenerationPayload>) =>
+        processBookGenerationJob(
+          job,
+          { process: () => Promise.resolve() },
+          lifecycle
+        ),
+      { connection: { ...connection(), maxRetriesPerRequest: null } }
+    );
+    const queue = new Queue("generation.book", { connection: connection() });
+    await vi.waitFor(
+      async () =>
+        expect(await queue.getJobState(`book-1-v1-${bookId}`)).toBe("failed"),
+      { timeout: 30_000, interval: 200 }
+    );
+    await outage.close();
+    await queue.close();
+    await down.$disconnect();
+    await expect(stored(bookId)).resolves.toMatchObject(stranded);
+
+    worker = await startGenerationWorker(loadWorkerConfig(env));
+
+    await expect(settled(bookId)).resolves.toMatchObject({
+      status: "FAILED",
+      jobs: [{ status: "FAILED", errorCode: "GENERATION_FAILED" }]
+    });
+  }, 90_000);
+
+  it("fails jobs lost from Redis, never ones still in the queue", async () => {
+    const { PrismaGenerationRepository } = await import(
+      "./generation.repository"
+    );
+    const { reconcileQueuedBooks } = await import("./queue-reconciliation");
+    const repository = new PrismaGenerationRepository(prisma);
+    await worker.stop();
+    const queue = new Queue("generation.book", { connection: connection() });
+    const state = (bookId: string) =>
+      queue.getJobState(`book-1-v1-${bookId}`);
+
+    const lost = await submitAged();
+    await (await queue.getJob(`book-1-v1-${lost}`))?.remove();
+    const waiting = await submitAged();
+    const delayed = await submitAged();
+    await (await queue.getJob(`book-1-v1-${delayed}`))?.remove();
+    await queue.add(
+      "book-generation",
+      {},
+      { jobId: `book-1-v1-${delayed}`, delay: 600_000 }
+    );
+    const active = await submitAged();
+    await (await queue.getJob(`book-1-v1-${active}`))?.changePriority({
+      lifo: true
+    });
+    const { Worker } = await import("bullmq");
+    const holder = new Worker("generation.book", undefined, {
+      connection: { ...connection(), maxRetriesPerRequest: null },
+      autorun: false
+    });
+    await holder.getNextJob("held");
+    await expect(state(active)).resolves.toBe("active");
+    await expect(state(delayed)).resolves.toBe("delayed");
+
+    await queue.pause();
+    await reconcileQueuedBooks(repository, queue);
+    await queue.resume();
+
+    await expect(stored(lost)).resolves.toMatchObject({
+      status: "FAILED",
+      jobs: [{ errorCode: "GENERATION_QUEUE_FAILED" }]
+    });
+    for (const bookId of [waiting, delayed, active]) {
+      await expect(stored(bookId)).resolves.toMatchObject(stranded);
+    }
+
+    await holder.close(true);
+    await queue.obliterate({ force: true });
+    await queue.close();
+  }, 90_000);
 
   function connection() {
     const url = new URL(env.REDIS_URL ?? "");
