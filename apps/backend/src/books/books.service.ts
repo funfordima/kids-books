@@ -1,15 +1,19 @@
 import { randomUUID } from "node:crypto";
 import {
   BadRequestException,
+  HttpException,
+  HttpStatus,
   Inject,
   Injectable,
   Logger,
   ServiceUnavailableException
 } from "@nestjs/common";
 import {
+  BOOK_MONTHLY_LIMIT_ERROR_CODE,
   bookWizardSchema,
   type BookDetail,
   type BookImageState,
+  type BookMonthlyLimitError,
   type BookWizardConfig,
   type LibraryBook,
   type SubmittedBook
@@ -25,8 +29,10 @@ import {
   BOOKS_REPOSITORY,
   type BookRecord,
   type BooksModuleStatus,
-  type BooksRepository
+  type BooksRepository,
+  type CreateQueuedBookResult
 } from "./books.interfaces";
+import { MONTHLY_BOOK_LIMIT } from "./monthly-limit";
 
 const UNTITLED_BOOK = "Untitled book";
 
@@ -115,8 +121,10 @@ export class BooksService {
       correlationId: randomUUID()
     } as const;
 
+    let result: CreateQueuedBookResult;
+
     try {
-      await this.repository.createQueuedBook({
+      result = await this.repository.createQueuedBook({
         bookId,
         jobId,
         parentId: parent.parentId,
@@ -126,6 +134,10 @@ export class BooksService {
     } catch {
       this.logger.error(`Book ${bookId} could not be stored.`);
       throw this.unavailable();
+    }
+
+    if (!result.stored) {
+      throw this.monthlyLimitReached(result.resetsAt);
     }
 
     let externalJobId: string;
@@ -170,6 +182,17 @@ export class BooksService {
       title: book.title ?? UNTITLED_BOOK,
       status: toLibraryStatus(book.status, book.job, now)
     };
+  }
+
+  private monthlyLimitReached(resetsAt: Date): HttpException {
+    const body: BookMonthlyLimitError = {
+      statusCode: HttpStatus.TOO_MANY_REQUESTS,
+      code: BOOK_MONTHLY_LIMIT_ERROR_CODE,
+      message: `The limit of ${MONTHLY_BOOK_LIMIT} books per month is reached.`,
+      resetsAt: resetsAt.toISOString()
+    };
+
+    return new HttpException(body, HttpStatus.TOO_MANY_REQUESTS);
   }
 
   private unavailable(): ServiceUnavailableException {

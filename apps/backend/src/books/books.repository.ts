@@ -1,12 +1,17 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
-import { QUEUE_UNAVAILABLE_ERROR_CODE } from "./book-status";
+import {
+  ENQUEUE_CONFIRMATION_GRACE_MS,
+  QUEUE_UNAVAILABLE_ERROR_CODE
+} from "./book-status";
 import type {
   BookDetailRecord,
   BookRecord,
   BooksRepository,
-  CreateQueuedBookInput
+  CreateQueuedBookInput,
+  CreateQueuedBookResult
 } from "./books.interfaces";
+import { MONTHLY_BOOK_LIMIT, utcMonthWindow } from "./monthly-limit";
 
 const latestBookJob = {
   where: { type: "BOOK_GENERATION" },
@@ -21,25 +26,77 @@ export class PrismaBooksRepository implements BooksRepository {
     @Inject(PrismaService) private readonly prisma: PrismaService
   ) {}
 
-  public async createQueuedBook(input: CreateQueuedBookInput): Promise<void> {
-    // A nested write is one transaction: no book without its job.
-    await this.prisma.book.create({
-      data: {
-        id: input.bookId,
-        userId: input.parentId,
-        status: "DRAFT",
-        config: input.config,
-        jobs: {
-          create: {
-            id: input.jobId,
+  public createQueuedBook(
+    input: CreateQueuedBookInput
+  ): Promise<CreateQueuedBookResult> {
+    return this.prisma.$transaction(
+      async (tx) => {
+        // Serializes a parent's requests until commit, so concurrent ones
+        // cannot all see a free slot. It does not block inserts that only
+        // reference the user row.
+        await tx.$queryRaw`SELECT id FROM users WHERE id = ${input.parentId}::uuid FOR NO KEY UPDATE`;
+
+        const now = new Date();
+        const month = utcMonthWindow(now);
+        const counted = await tx.book.count({
+          where: {
             userId: input.parentId,
-            type: "BOOK_GENERATION",
-            status: "QUEUED",
-            payload: input.payload
+            createdAt: { gte: month.start, lt: month.end },
+            // Requests that never reached the queue do not count. The second
+            // case is `isLostJob`; a younger unconfirmed job is in flight.
+            jobs: {
+              none: {
+                type: "BOOK_GENERATION",
+                OR: [
+                  {
+                    status: "FAILED",
+                    errorCode: QUEUE_UNAVAILABLE_ERROR_CODE
+                  },
+                  {
+                    status: "QUEUED",
+                    externalJobId: null,
+                    createdAt: {
+                      lt: new Date(
+                        now.getTime() - ENQUEUE_CONFIRMATION_GRACE_MS
+                      )
+                    }
+                  }
+                ]
+              }
+            }
           }
+        });
+
+        if (counted >= MONTHLY_BOOK_LIMIT) {
+          return { stored: false, resetsAt: month.end };
         }
-      }
-    });
+
+        // A nested write: no book without its job.
+        await tx.book.create({
+          data: {
+            id: input.bookId,
+            userId: input.parentId,
+            status: "DRAFT",
+            config: input.config,
+            createdAt: now,
+            jobs: {
+              create: {
+                id: input.jobId,
+                userId: input.parentId,
+                type: "BOOK_GENERATION",
+                status: "QUEUED",
+                payload: input.payload,
+                createdAt: now
+              }
+            }
+          }
+        });
+
+        return { stored: true };
+      },
+      // The count must see books committed while this waited for the lock.
+      { isolationLevel: "ReadCommitted" }
+    );
   }
 
   public async confirmEnqueued(

@@ -7,6 +7,9 @@ export const wizardAgeGroups = ["3-4", "5-6", "7-9"] as const;
 export const wizardPronouns = ["he/him", "she/her", "they/them"] as const;
 export const wizardPageCounts = [8, 12, 16] as const;
 
+/** Books one subscriber may request per UTC calendar month. */
+export const MONTHLY_BOOK_LIMIT = 10;
+
 export const wizardStoryTypesByAgeGroup = {
   "3-4": [
     "educational",
@@ -164,6 +167,18 @@ export interface SubmittedBook {
   bookId: string;
   status: "queued";
 }
+
+export const BOOK_MONTHLY_LIMIT_ERROR_CODE = "BOOK_MONTHLY_LIMIT_REACHED";
+
+/** Body of the 429 that `POST /books` returns at the monthly limit. */
+export const bookMonthlyLimitErrorSchema = z.object({
+  statusCode: z.literal(429),
+  code: z.literal(BOOK_MONTHLY_LIMIT_ERROR_CODE),
+  message: z.string(),
+  /** Start of the next UTC month. */
+  resetsAt: z.iso.datetime()
+});
+export type BookMonthlyLimitError = z.infer<typeof bookMonthlyLimitErrorSchema>;
 
 export type BookImageState = "pending" | "generating" | "ready" | "failed";
 
