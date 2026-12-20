@@ -5,6 +5,13 @@ import BillingSuccessPage from "./billing/success/page";
 import PricingPage from "./pricing/page";
 import { CheckoutButton } from "./pricing/checkout-button";
 
+vi.mock("next/headers", () => ({
+  cookies: () =>
+    Promise.resolve({
+      get: (name: string) => ({ name, value: "signed-token" })
+    })
+}));
+
 const collectText = (node: unknown): string => {
   if (node === null || node === undefined || typeof node === "boolean") {
     return "";

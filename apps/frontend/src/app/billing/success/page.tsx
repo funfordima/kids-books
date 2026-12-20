@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { getSessionRequestInit } from "../../../lib/auth";
 import { verifyCheckoutSession } from "../../billing-client";
 
 interface BillingSuccessPageProps {
@@ -13,7 +14,7 @@ export default async function BillingSuccessPage({
   const params = await searchParams;
   const sessionId = params.session_id ?? "";
   const result = sessionId
-    ? await verifyCheckoutSession(sessionId)
+    ? await verifyCheckoutSession(sessionId, await getSessionRequestInit())
     : {
         ok: false as const,
         error: {

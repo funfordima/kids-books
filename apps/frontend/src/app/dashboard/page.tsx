@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SignOutButton } from "../../components/sign-out-button";
 import { StatusPanel } from "../../components/status";
 import { requireParentSession } from "../../lib/auth";
 
@@ -11,6 +12,7 @@ export default async function DashboardPage() {
     <main className="page-shell">
       <h1>Dashboard</h1>
       <p className="muted">Signed in as {session.displayName}</p>
+      <SignOutButton />
       <section className="grid two" aria-label="Dashboard actions">
         <article>
           <h2>Create a book</h2>

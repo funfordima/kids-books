@@ -1,13 +1,16 @@
 import Link from "next/link";
 import { StatusPanel } from "../../components/status";
 import { getLibrary } from "../../lib/backend-client";
-import { requireParentSession } from "../../lib/auth";
+import {
+  getSessionRequestInit,
+  requireParentSession
+} from "../../lib/auth";
 
 export const dynamic = "force-dynamic";
 
 export default async function LibraryPage() {
   await requireParentSession("/library");
-  const library = await getLibrary();
+  const library = await getLibrary(await getSessionRequestInit());
 
   return (
     <main className="page-shell">

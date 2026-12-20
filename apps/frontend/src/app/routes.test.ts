@@ -12,6 +12,13 @@ vi.mock("next/navigation", () => ({
   }
 }));
 
+vi.mock("next/headers", () => ({
+  cookies: () =>
+    Promise.resolve({
+      get: (name: string) => ({ name, value: "signed-token" })
+    })
+}));
+
 const collectText = (value: unknown): string => {
   if (typeof value === "string" || typeof value === "number") {
     return String(value);
@@ -85,5 +92,26 @@ describe("Step 7 route states", () => {
     expect(collectText(await DashboardPage())).toContain("Mia Parent");
     expect(collectText(await LibraryPage())).toContain("No books yet");
     expect(collectText(await CreatePage())).toContain("Create");
+
+    for (const call of vi.mocked(fetch).mock.calls) {
+      expect(call[1]?.headers).toMatchObject({
+        cookie: "kids_books_session=signed-token"
+      });
+    }
+  });
+
+  it.each([
+    ["/dashboard", DashboardPage],
+    ["/library", LibraryPage],
+    ["/create", CreatePage]
+  ])("redirects %s to login without a session", async (path, page) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: false, status: 401 })
+    );
+
+    await expect(page()).rejects.toThrow(
+      `redirect:/login?returnTo=${encodeURIComponent(path)}`
+    );
   });
 });
