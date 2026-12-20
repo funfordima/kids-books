@@ -32,6 +32,7 @@ Implemented artifacts:
 - Template publication Prisma migration for versioned template fingerprint/signature metadata, disabled-template ownership, and sanitized `template_publication_audits` records without raw source idea, names, prompts, provider responses, or vectors
 - Google sign-in under `apps/backend/src/auth`: browser-bound OAuth `state`, stateless HMAC-signed parent session cookie, `/auth/session`, `/auth/logout`, required-environment check at startup, `APP_ORIGIN`-only credentialed CORS and origin check on state-changing requests, and frontend session forwarding plus sign-out
 - Stored book requests and owned reads: `POST /books`, `GET /books`, `GET /books/:bookId` and `GET /jobs/:jobId` backed by Prisma repositories under `apps/backend/src/books` and `apps/backend/src/jobs`, a fail-fast BullMQ book queue built from `REDIS_URL`, one stored-to-public status mapping (`books/book-status.ts`), and shared library/detail response types
+- Monthly limit of 10 book requests per parent per UTC month in `POST /books`, enforced in PostgreSQL, with a shared 429 error contract and a wizard message (#91, AC-9)
 - Root build, typecheck, lint, test, and V8 coverage scripts plus minimal scaffold tests; ESLint 9 flat configs analyze frontend, backend, and shared source/tests while TypeScript remains a separate gate; generated Prisma client output is reproducible and ignored from source-control/lint/coverage
 - Root strict `tsconfig.json` that typechecks backend, frontend, shared source, and co-located tests through literal `npx tsc --noEmit`
 - Docker Compose configuration for local PostgreSQL, Redis, and MinIO under `infra/docker`
@@ -76,6 +77,7 @@ The application scaffold and design-system flow now work as follows:
 23. Sign-in: `GET /auth/google/start` sets a 10-minute state cookie and redirects to Google; the callback requires a matching, unexpired `state` from the same browser and a verified email, creates or updates one parent, sets the `HttpOnly`, `SameSite=Lax` session cookie (`Secure` on HTTPS), and returns to a validated same-origin path. Failures create nothing and land on `/login` with a generic error. The session lasts 7 days with no server-side revocation; an existing account without a Google subject is linked by verified email (both set in `auth/auth.constants.ts`). Protected pages forward only the session cookie from the Next.js server to the API. State-changing requests must carry `Origin: APP_ORIGIN`; the signed Stripe webhook is exempt.
 24. Deployment decision for #11: serve the frontend and API from one public origin through a reverse proxy, so the host-only session cookie (no `Domain` attribute) reaches both. `APP_ORIGIN` is that origin, `NEXT_PUBLIC_API_BASE_URL` and `GOOGLE_CALLBACK_URL` point at the proxied API, and the webhook must reach the API as `/billing/webhook`. Local development relies on cookies being shared across `localhost` ports.
 25. Book requests: `POST /books` checks the session and entitlement, validates the body with the shared wizard schema (unknown fields rejected), stores a `DRAFT` book owned by the parent together with a `QUEUED` book-generation job, enqueues an identifier-only payload, records the queue job id and returns `{ bookId, status: "queued" }`. The full wizard config, including names, is in `Book.config` for the worker. Without `REDIS_URL` the request returns 503 and stores nothing; if enqueueing fails within 3 seconds the book and job are marked failed (`QUEUE_UNAVAILABLE`) and the request returns 503. A job never confirmed by the queue reads as failed after 30 seconds. Foreign, unknown and malformed ids return the same 404; the list and detail return 403 without entitlement (job status does not require it). `ARCHIVED` books are not returned. No worker runs yet, so stored books stay queued. The worker story must move `Job.status` and `Book.status`, since reads use only stored state.
+26. Monthly limit: after entitlement and validation, `POST /books` locks the parent's user row and, in the same `READ COMMITTED` transaction, counts that parent's books created in the current UTC calendar month before inserting. At 10 it stores and enqueues nothing and returns 429 with code `BOOK_MONTHLY_LIMIT_REACHED` and `resetsAt`; the wizard shows the limit and reset date. Every accepted request counts, including later generation failures and archived books; requests that never reached the queue (`QUEUE_UNAVAILABLE`, or unconfirmed for over 30 seconds) do not. Trial subscribers have the same limit. Apart from the number 10, these counting rules are working assumptions recorded in #91, not owner decisions.
 
 ## 3. Architecture Baseline (Effective)
 
@@ -94,8 +96,8 @@ See `docs/SDLC_PLAN.md` (Requirements Override section) for canonical details.
 Not yet present in this snapshot:
 - Deployment, refunds/proration/customer portal/multi-plan billing, production Stripe account/Price setup, production S3 storage wiring, full deployment wiring, and QA product behavior scheduled for later steps
 - Database-backed `/users/me` and parent template reads; book deletion, retry and library pagination
-- Retention and deletion of stored child and character names, and a per-subscription generation limit (open questions in #90)
-- A check of the book and job queries and the enqueue against real PostgreSQL and Redis (automated tests replace both)
+- Retention and deletion of stored child and character names (open question in #90)
+- Automated checks against real PostgreSQL and Redis in the default test run: the normal tests replace both, and `books.repository.integration.test.ts` runs only when `BOOKS_TEST_DATABASE_URL` points at a disposable migrated database
 - Reader and library detail UI
 - Server-side session revocation, other sign-in providers, and a manual sign-in check with real Google credentials
 - Runtime Redis worker process packaging, direct Prisma repository adapters for generation persistence, object storage upload, and production provider credentials/configuration
@@ -115,6 +117,11 @@ Required update checklist:
 6. Add links to evidence (tests, typecheck, docs, or gates) when available.
 
 ## 6. Implementation Log
+
+### 2026-12-20 - Monthly book limit (#91, AC-9)
+- Added the 10-per-UTC-month limit to `POST /books` with a row lock on the parent, the shared 429 contract and the wizard message. No schema change or migration.
+- Developer checks: root `npm ci`, `npm run build`, `npm run typecheck`, `npm run lint`, and `npm run test:coverage` run locally. The opt-in limit tests passed against a throwaway PostgreSQL 17.5 and failed with the lock removed; the built API with a throwaway Redis 8.0.2 accepted exactly one of 40 concurrent requests from a parent holding 9 books, for an active and a trialing subscription. Independent Tester and CodeReviewer evidence is pending.
+- For #90, the Tester checked the built API manually against a throwaway PostgreSQL 16.0 and Redis 8.0.2: creation and enqueue, rejected input, ownership and entitlement reads, job status, and outages before and after connecting ([PASS for `038726e`](https://github.com/funfordima/kids-books/issues/98#issuecomment-7885692819)). The same checks found that a Redis password needing URL encoding does not work, and that an active subscriber whose trial has ended is denied; neither is fixed here.
 
 ### 2026-12-20 - Persisted book requests, owned books and job status (#90)
 - Added book and job repositories, the API-side book queue, owned list/detail/job-status reads, and pointed the wizard at `POST /books`. No schema change or migration.
