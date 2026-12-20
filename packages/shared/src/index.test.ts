@@ -41,5 +41,10 @@ describe("shared package", () => {
     expect(safeReturnPathSchema.parse("/dashboard")).toBe("/dashboard");
     expect(safeReturnPathSchema.parse("https://example.com")).toBe("/");
     expect(safeReturnPathSchema.parse("//example.com")).toBe("/");
+    expect(safeReturnPathSchema.parse("/\\example.com")).toBe("/");
+    expect(safeReturnPathSchema.parse("\\\\example.com")).toBe("/");
+    expect(safeReturnPathSchema.parse("/\t/example.com")).toBe("/");
+    expect(safeReturnPathSchema.parse("/" + "a".repeat(300))).toBe("/");
+    expect(safeReturnPathSchema.parse(["/a", "/b"])).toBe("/");
   });
 });
