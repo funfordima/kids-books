@@ -91,7 +91,13 @@ describe("OpenAI adapters", () => {
     openAiMocks.imagesGenerate.mockResolvedValueOnce({ data: [] });
     const adapter = new OpenAiImageAdapter(config);
 
-    await expect(adapter.generateImage("prompt")).resolves.toMatchObject({
+    const generated = adapter.generateImage("prompt");
+    expect(openAiMocks.imagesGenerate).toHaveBeenLastCalledWith({
+      model: config.imageModel,
+      prompt: "prompt",
+      size: "1024x1024"
+    });
+    await expect(generated).resolves.toMatchObject({
       contentType: "image/png"
     });
     await expect(adapter.generateImage("prompt")).rejects.toMatchObject({

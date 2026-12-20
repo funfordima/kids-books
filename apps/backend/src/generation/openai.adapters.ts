@@ -156,6 +156,12 @@ export class OpenAiStoryTextAdapter implements StoryTextGenerationPort {
   }
 }
 
+/**
+ * Square, and accepted by every OpenAI image model. Larger or non-square images
+ * make a full book exceed the PDF export's size limit.
+ */
+export const GENERATED_IMAGE_SIZE = "1024x1024";
+
 export class OpenAiImageAdapter implements ImageGenerationPort {
   private readonly client: OpenAI;
 
@@ -174,7 +180,8 @@ export class OpenAiImageAdapter implements ImageGenerationPort {
     try {
       response = await this.client.images.generate({
         model: this.config.imageModel,
-        prompt
+        prompt,
+        size: GENERATED_IMAGE_SIZE
       });
     } catch (error) {
       throw mapOpenAiError(error);

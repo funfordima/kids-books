@@ -50,7 +50,14 @@ export class ObjectPdfStorage implements PdfStorage {
     const store = this.requireStore(input);
     const location = { bucket: input.bucket, key: input.key };
     // Signing needs no stored object, so check it before handing out a URL.
-    if ((await store.getObjectSize(location)) !== input.byteSize) {
+    const storedSize = await store
+      .getObjectSize(location)
+      .catch((error: unknown) => {
+        throw new ServiceUnavailableException("PDF storage is unavailable.", {
+          cause: error
+        });
+      });
+    if (storedSize !== input.byteSize) {
       throw new ServiceUnavailableException("PDF object is not available.");
     }
 

@@ -78,6 +78,16 @@ describe("ObjectPdfStorage", () => {
     expect(store.createSignedReadUrl).toHaveBeenCalledOnce();
   });
 
+  it("reports unreachable storage as unavailable", async () => {
+    const store = makeStore();
+    store.getObjectSize.mockRejectedValueOnce(new Error("ECONNREFUSED"));
+
+    await expect(
+      new ObjectPdfStorage(store).createSignedDownload(download)
+    ).rejects.toThrow(ServiceUnavailableException);
+    expect(store.createSignedReadUrl).not.toHaveBeenCalled();
+  });
+
   it("deletes the object", async () => {
     const store = makeStore();
 
