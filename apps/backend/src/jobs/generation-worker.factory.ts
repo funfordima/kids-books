@@ -45,85 +45,82 @@ const createProcessorContext = (
   }
 });
 
-export const processBookGenerationJob = async (
+const runGenerationJob = async <
+  Payload extends BookGenerationPayload | PictureGenerationPayload
+>(
+  job: Job<Payload>,
+  payload: Payload,
+  processor: {
+    process(input: Payload, context: GenerationProcessorContext): Promise<void>;
+  },
+  lifecycle: GenerationQueueLifecyclePort
+): Promise<void> => {
+  const jobId = job.id ?? "";
+  const attempt = job.attemptsMade + 1;
+
+  try {
+    await lifecycle.active({
+      jobId,
+      payload,
+      attemptsMade: job.attemptsMade
+    });
+    await processor.process(
+      payload,
+      createProcessorContext(jobId, payload, attempt, lifecycle)
+    );
+    await lifecycle.completed({
+      jobId,
+      payload,
+      attemptsMade: attempt
+    });
+  } catch (error) {
+    const sanitized = sanitizeQueueError(error);
+    // A failed write here must not replace the job's error; the worker's
+    // `failed` event and the stale-book check settle the status later.
+    await lifecycle
+      .failed({
+        jobId,
+        payload,
+        attemptsMade: attempt,
+        error: sanitized,
+        final: !sanitized.retryable || attempt >= (job.opts?.attempts ?? 1)
+      })
+      .catch(() => undefined);
+
+    // BullMQ stores the thrown message and stack in Redis.
+    if (!sanitized.retryable) {
+      throw new UnrecoverableError(sanitized.message);
+    }
+
+    throw sanitized.code === "QUEUE_UNKNOWN"
+      ? new Error(sanitized.message)
+      : error;
+  }
+};
+
+export const processBookGenerationJob = (
   job: Job<BookGenerationPayload>,
   processor: BookGenerationProcessorPort,
   lifecycle: GenerationQueueLifecyclePort
-): Promise<void> => {
-  const payload = parseBookGenerationPayload(job.data);
-  const jobId = job.id ?? "";
-  const attempt = job.attemptsMade + 1;
-  await lifecycle.active({
-    jobId,
-    payload,
-    attemptsMade: job.attemptsMade
-  });
+): Promise<void> =>
+  runGenerationJob(
+    job,
+    parseBookGenerationPayload(job.data),
+    processor,
+    lifecycle
+  );
 
-  try {
-    await processor.process(
-      payload,
-      createProcessorContext(jobId, payload, attempt, lifecycle)
-    );
-    await lifecycle.completed({
-      jobId,
-      payload,
-      attemptsMade: attempt
-    });
-  } catch (error) {
-    await lifecycle.failed({
-      jobId,
-      payload,
-      attemptsMade: attempt,
-      error: sanitizeQueueError(error)
-    });
-
-    if (error instanceof QueuePipelineError && !error.retryable) {
-      throw new UnrecoverableError(error.message);
-    }
-
-    throw error;
-  }
-};
-
-export const processPictureGenerationJob = async (
+export const processPictureGenerationJob = (
   job: Job<PictureGenerationPayload>,
   processor: PictureGenerationProcessorPort,
   lifecycle: GenerationQueueLifecyclePort
-): Promise<void> => {
-  const payload = parsePictureGenerationPayload(job.data);
-  const jobId = job.id ?? "";
-  const attempt = job.attemptsMade + 1;
-  await lifecycle.active({
-    jobId,
-    payload,
-    attemptsMade: job.attemptsMade
-  });
-
-  try {
-    await processor.process(
-      payload,
-      createProcessorContext(jobId, payload, attempt, lifecycle)
-    );
-    await lifecycle.completed({
-      jobId,
-      payload,
-      attemptsMade: attempt
-    });
-  } catch (error) {
-    await lifecycle.failed({
-      jobId,
-      payload,
-      attemptsMade: attempt,
-      error: sanitizeQueueError(error)
-    });
-
-    if (error instanceof QueuePipelineError && !error.retryable) {
-      throw new UnrecoverableError(error.message);
-    }
-
-    throw error;
-  }
-};
+): Promise<void> =>
+  runGenerationJob(
+    job,
+    parsePictureGenerationPayload(job.data),
+    processor,
+    lifecycle
+  );
 
 export const createBookGenerationWorker = (
   processor: BookGenerationProcessorPort,

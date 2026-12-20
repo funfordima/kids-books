@@ -1,5 +1,9 @@
 import { UnrecoverableError, type Job } from "bullmq";
 import { describe, expect, it, vi, type Mock } from "vitest";
+import {
+  createNonRetryableGenerationError,
+  createRetryableGenerationError
+} from "../generation/generation.errors";
 import { processBookGenerationJob } from "./generation-worker.factory";
 import { processPictureGenerationJob } from "./generation-worker.factory";
 import {
@@ -168,6 +172,73 @@ describe("generation worker processing", () => {
     await expect(
       processBookGenerationJob(createJob(), processor, lifecycle.port)
     ).rejects.toBeInstanceOf(UnrecoverableError);
+  });
+
+  it("keeps generation codes and flags only the last attempt as final", async () => {
+    const lifecycle = createLifecycle();
+    const processor = {
+      process: vi
+        .fn<BookProcessMock>()
+        .mockRejectedValue(
+          createRetryableGenerationError(
+            "GENERATION_PROVIDER_RATE_LIMIT",
+            "Provider rate limit was reached."
+          )
+        )
+    };
+    const job = { ...createJob(), opts: { attempts: 3 } };
+
+    for (const attemptsMade of [0, 2]) {
+      await expect(
+        processBookGenerationJob(
+          { ...job, attemptsMade } as Job<BookGenerationPayload>,
+          processor,
+          lifecycle.port
+        )
+      ).rejects.toThrow("Provider rate limit was reached.");
+    }
+
+    expect(lifecycle.failed.mock.calls.map(([event]) => event.final)).toEqual([
+      false,
+      true
+    ]);
+    expect(lifecycle.failed.mock.calls[0]?.[0].error.code).toBe(
+      "GENERATION_PROVIDER_RATE_LIMIT"
+    );
+  });
+
+  it("does not retry flagged content", async () => {
+    const lifecycle = createLifecycle();
+    const processor = {
+      process: vi
+        .fn<BookProcessMock>()
+        .mockRejectedValue(
+          createNonRetryableGenerationError(
+            "GENERATION_INPUT_FLAGGED",
+            "Flagged."
+          )
+        )
+    };
+
+    await expect(
+      processBookGenerationJob(createJob(), processor, lifecycle.port)
+    ).rejects.toBeInstanceOf(UnrecoverableError);
+    expect(lifecycle.failed.mock.calls[0]?.[0]).toMatchObject({
+      final: true,
+      error: { code: "GENERATION_INPUT_FLAGGED" }
+    });
+  });
+
+  it("never hands a raw error message to the queue", async () => {
+    const lifecycle = createLifecycle();
+    lifecycle.failed.mockRejectedValue(new Error("status write failed"));
+    lifecycle.active.mockRejectedValue(new Error("query with child name Mila"));
+    const processor = { process: vi.fn<BookProcessMock>() };
+
+    await expect(
+      processBookGenerationJob(createJob(), processor, lifecycle.port)
+    ).rejects.toThrow(/^Generation work failed\.$/u);
+    expect(processor.process).not.toHaveBeenCalled();
   });
 
   it("dispatches picture jobs through the picture processor", async () => {

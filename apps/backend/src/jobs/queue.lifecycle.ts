@@ -35,6 +35,8 @@ export interface QueueTerminalEvent {
 
 export interface QueueFailureEvent extends QueueTerminalEvent {
   error: SanitizedQueueError;
+  /** True when the queue will not run this job again. */
+  final: boolean;
 }
 
 export interface GenerationQueueLifecyclePort {

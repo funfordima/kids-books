@@ -61,7 +61,9 @@ export class OpenAiModerationAdapter implements ModerationPort {
   public constructor(private readonly config: OpenAiProviderConfig) {
     this.client = new OpenAI({
       apiKey: config.apiKey,
-      timeout: config.timeoutMs
+      timeout: config.timeoutMs,
+      // The queue retries; SDK retries would multiply paid calls.
+      maxRetries: 0
     });
   }
 
@@ -87,7 +89,9 @@ export class OpenAiStoryTextAdapter implements StoryTextGenerationPort {
   public constructor(private readonly config: OpenAiProviderConfig) {
     this.client = new OpenAI({
       apiKey: config.apiKey,
-      timeout: config.timeoutMs
+      timeout: config.timeoutMs,
+      // The queue retries; SDK retries would multiply paid calls.
+      maxRetries: 0
     });
   }
 
@@ -158,7 +162,9 @@ export class OpenAiImageAdapter implements ImageGenerationPort {
   public constructor(private readonly config: OpenAiProviderConfig) {
     this.client = new OpenAI({
       apiKey: config.apiKey,
-      timeout: config.timeoutMs
+      timeout: config.imageTimeoutMs,
+      // The queue retries; SDK retries would multiply paid calls.
+      maxRetries: 0
     });
   }
 

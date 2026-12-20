@@ -27,7 +27,8 @@ const config = {
   textModel: "text-model",
   imageModel: "image-model",
   moderationModel: "moderation-model",
-  timeoutMs: 1000
+  timeoutMs: 1000,
+  imageTimeoutMs: 2000
 };
 
 describe("OpenAI adapters", () => {

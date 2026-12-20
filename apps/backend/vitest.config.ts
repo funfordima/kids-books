@@ -7,6 +7,7 @@ export default defineConfig({
       include: ["src/**/*.ts"],
       exclude: [
         "src/main.ts",
+        "src/worker.ts",
         "src/**/*.test.ts",
         "src/generated/prisma/**"
       ],
