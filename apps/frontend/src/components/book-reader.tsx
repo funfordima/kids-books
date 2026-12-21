@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { SubscriptionRequiredNotice } from "./access-notice";
 import { BookNotFoundNotice } from "./book-not-found";
 import { BookStatusBadge } from "./book-status-badge";
+import { DownloadPdfButton } from "./download-pdf-button";
 import { getBook, type BookDetail } from "../lib/backend-client";
 import {
   createBookPoller,
@@ -322,6 +323,8 @@ export function BookReader({ bookId, initialBook }: BookReaderProps) {
           </button>
         </nav>
       ) : null}
+
+      {book?.status === "completed" ? <DownloadPdfButton bookId={bookId} /> : null}
 
       <p>
         <Link href="/library">Back to library</Link>

@@ -11,6 +11,9 @@ import { BookReader } from "./book-reader";
 const router = vi.hoisted(() => ({ replace: vi.fn() }));
 const getBook = vi.hoisted(() => vi.fn());
 
+vi.mock("./download-pdf-button", () => ({
+  DownloadPdfButton: () => <button type="button">Download PDF</button>
+}));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("../lib/backend-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/backend-client")>()),
@@ -105,6 +108,16 @@ describe("BookReader", () => {
       fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
       expect(screen.getByText("Story text 2")).toBeTruthy();
       expect(await seriousViolations(container)).toEqual([]);
+    });
+
+    it("offers Download PDF only for a completed book", () => {
+      const { rerender } = render(<BookReader bookId={BOOK_ID} initialBook={book()} />);
+      expect(screen.getByRole("button", { name: "Download PDF" })).toBeTruthy();
+
+      for (const status of ["queued", "generating", "failed"] as const) {
+        rerender(<BookReader key={status} bookId={BOOK_ID} initialBook={book({ status })} />);
+        expect(screen.queryByRole("button", { name: "Download PDF" })).toBeNull();
+      }
     });
 
     it("does not poll a completed book", async () => {
