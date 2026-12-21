@@ -10,7 +10,8 @@ const submitBookRequest = vi.hoisted(() =>
 );
 
 vi.mock("next/link", () => ({
-  default: ({ children }: { href: string; children: ReactNode }) => children
+  default: ({ children, href }: { href: string; children: ReactNode }) =>
+    createElement("a", { href }, children)
 }));
 
 vi.mock("../lib/backend-client", () => ({
@@ -91,6 +92,7 @@ describe("book wizard", () => {
 
     expect(submitBookRequest).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(tree!.toJSON())).toContain("Request queued");
+    expect(JSON.stringify(tree!.toJSON())).toContain('"href":"/book/book-1"');
     expect(JSON.stringify(tree!.toJSON())).not.toContain("localStorage");
   });
 

@@ -18,6 +18,7 @@ import {
   type ClientError,
   type SubmittedBook
 } from "../lib/backend-client";
+import { bookPath } from "../lib/book-status";
 import { ErrorSummary, StatusPanel } from "./status";
 
 const storyTypeLabels: Record<string, string> = {
@@ -104,11 +105,14 @@ export function BookWizard() {
       <section className="wizard" aria-live="polite">
         <h2>Request queued</h2>
         <p>
-          Book <strong>{submission.bookId}</strong> is queued. The dashboard and
-          library will show verified backend status as it changes.
+          Your book is queued. Open it to watch the pages appear, or find it
+          later in your library.
         </p>
         <div className="button-row">
-          <Link className="button" href="/dashboard">
+          <Link className="button" href={bookPath(submission.bookId)}>
+            Open your book
+          </Link>
+          <Link className="button secondary" href="/dashboard">
             Dashboard
           </Link>
           <Link className="button secondary" href="/library">

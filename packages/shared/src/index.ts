@@ -193,3 +193,20 @@ export interface BookDetail extends LibraryBook {
     imageUrl?: string;
   }[];
 }
+
+/** Response of `POST /books/:bookId/pdf-exports`; the render is finished when it returns. */
+export interface PdfExportCreated {
+  exportId: string;
+  status: "ready";
+  contentVersion: string;
+  layoutVersion: string;
+}
+
+/** Response of `GET /books/:bookId/pdf-exports/:exportId/download`. */
+export interface PdfDownload {
+  exportId: string;
+  /** Short-lived signed URL to private storage. */
+  url: string;
+  expiresInSeconds: number;
+  contentDisposition: string;
+}

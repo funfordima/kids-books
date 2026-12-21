@@ -18,13 +18,17 @@
     "react-dom": "19.2.4"
   },
   "devDependencies": {
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
     "@types/node": "22.19.15",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
     "@types/react-test-renderer": "19.1.0",
     "@vitest/coverage-v8": "4.1.10",
+    "axe-core": "4.14.1",
     "eslint": "9.39.3",
     "eslint-config-next": "16.3.0",
+    "jsdom": "29.1.1",
     "react-test-renderer": "19.2.4",
     "typescript": "5.9.3",
     "vitest": "4.1.10"
