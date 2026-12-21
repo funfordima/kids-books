@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { seriousViolations } from "../../test-utils/axe";
 import LibraryPage from "./page";
@@ -46,10 +46,9 @@ describe("library page", () => {
 
     const items = screen.getAllByRole("listitem");
     expect(items).toHaveLength(4);
-    expect(within(items[0]).getByText("Waiting to start")).toBeTruthy();
-    expect(within(items[1]).getByText("Being written")).toBeTruthy();
-    expect(within(items[2]).getByText("Ready")).toBeTruthy();
-    expect(within(items[3]).getByText("Could not be created")).toBeTruthy();
+    expect(
+      items.map((item) => item.querySelector(".status-badge")?.textContent)
+    ).toEqual(["Waiting to start", "Being written", "Ready", "Could not be created"]);
     expect(
       screen.getByRole("link", { name: "Open Sea Song" }).getAttribute("href")
     ).toBe(`/book/${id(3)}`);
