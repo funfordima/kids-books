@@ -55,6 +55,7 @@ export function BookReader({ bookId, initialBook }: BookReaderProps) {
   const lastStatus = useRef(initialBook?.status);
   const pictureRetryUsed = useRef(false);
   const refreshInFlight = useRef(false);
+  const hadConnectionProblem = useRef(initialBook === null);
   const pictureElement = useRef<HTMLImageElement | null>(null);
 
   const announce = useCallback((message: string) => {
@@ -73,6 +74,11 @@ export function BookReader({ bookId, initialBook }: BookReaderProps) {
       const next = { ...result.data, pages: sortPages(result.data.pages) };
       setBook(next);
       setConnectionProblem(false);
+
+      if (hadConnectionProblem.current) {
+        hadConnectionProblem.current = false;
+        announce("Connection restored. Showing the latest pages.");
+      }
       setBrokenPictures(new Set());
 
       if (lastStatus.current !== next.status) {
@@ -96,6 +102,7 @@ export function BookReader({ bookId, initialBook }: BookReaderProps) {
       default:
         // Keep the last good content; the next look tries again.
         setConnectionProblem(true);
+        hadConnectionProblem.current = true;
         announce("We couldn't check for updates. We'll try again.");
         return "continue";
     }

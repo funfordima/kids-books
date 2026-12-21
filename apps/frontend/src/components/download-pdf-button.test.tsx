@@ -105,6 +105,28 @@ describe("DownloadPdfButton", () => {
     ).toBe(false);
   });
 
+  it("returns focus to the enabled button after the download starts", async () => {
+    let finishExport: ((value: unknown) => void) | undefined;
+    createPdfExport.mockImplementation(
+      () => new Promise((resolve) => { finishExport = resolve; })
+    );
+    getPdfDownload.mockResolvedValue(link);
+    render(<DownloadPdfButton bookId={BOOK_ID} />);
+    const button = screen.getByRole("button", { name: "Download PDF" });
+    await click();
+    // Browsers drop focus from a button that becomes disabled; jsdom does not.
+    const active = vi.spyOn(document, "activeElement", "get").mockReturnValue(document.body);
+    await act(async () => {
+      finishExport?.(created);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    active.mockRestore();
+
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    expect(document.activeElement).toBe(button);
+  });
+
   it("fetches a fresh link on every click and keeps none", async () => {
     createPdfExport.mockResolvedValue(created);
     getPdfDownload.mockResolvedValue(link);

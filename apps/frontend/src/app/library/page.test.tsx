@@ -50,8 +50,12 @@ describe("library page", () => {
       items.map((item) => item.querySelector(".status-badge")?.textContent)
     ).toEqual(["Waiting to start", "Being written", "Ready", "Could not be created"]);
     expect(
-      screen.getByRole("link", { name: "Open Sea Song" }).getAttribute("href")
+      screen.getByRole("link", { name: "Open book: Sea Song" }).getAttribute("href")
     ).toBe(`/book/${id(3)}`);
+    // WCAG 2.5.3 (label in name): jsdom's axe cannot see this, real Chromium can.
+    for (const link of screen.getAllByRole("link", { name: /^Open book/u })) {
+      expect(link.getAttribute("aria-label")?.startsWith(link.textContent ?? "")).toBe(true);
+    }
     expect(await seriousViolations(container)).toEqual([]);
   });
 

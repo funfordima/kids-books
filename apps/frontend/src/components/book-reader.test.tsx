@@ -254,6 +254,9 @@ describe("BookReader", () => {
       await tick(3_000);
       expect(screen.getByText("2 of 3 pictures ready")).toBeTruthy();
       expect(screen.queryByText("We couldn't reach your book")).toBeNull();
+      expect(screen.getByRole("status").textContent).toBe(
+        "Connection restored. Showing the latest pages."
+      );
       expect(await seriousViolations(container)).toEqual([]);
     });
 

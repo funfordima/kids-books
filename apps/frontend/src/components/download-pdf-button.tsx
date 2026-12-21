@@ -79,6 +79,17 @@ export function DownloadPdfButton({ bookId }: { readonly bookId: string }) {
     };
   }, []);
 
+  // A disabled button drops focus. Give it back once the button is enabled
+  // again (after the re-render), not while it is still disabled.
+  const wasBusy = useRef(false);
+  const busyNow = phase.kind === "busy";
+  useEffect(() => {
+    if (wasBusy.current && !busyNow && document.activeElement === document.body) {
+      button.current?.focus();
+    }
+    wasBusy.current = busyNow;
+  }, [busyNow]);
+
   const fail = (code: ClientErrorCode, step: Step): void => {
     if (code === "unauthorized") {
       router.replace(`/login?returnTo=${encodeURIComponent(bookPath(bookId))}`);
@@ -128,11 +139,6 @@ export function DownloadPdfButton({ bookId }: { readonly bookId: string }) {
       );
     } finally {
       running.current = false;
-
-      if (mounted.current && document.activeElement === document.body) {
-        // A disabled button drops focus; give it back.
-        button.current?.focus();
-      }
     }
   };
 

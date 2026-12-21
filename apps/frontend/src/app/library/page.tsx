@@ -54,7 +54,7 @@ export default async function LibraryPage() {
                 <Link
                   className="button secondary"
                   href={bookPath(book.id)}
-                  aria-label={`Open ${book.title}`}
+                  aria-label={`Open book: ${book.title}`}
                 >
                   Open book
                 </Link>
