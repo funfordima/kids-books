@@ -9,6 +9,9 @@
   --secondary: #f59e0b;
   --accent: #2563eb;
   --error: #b91c1c;
+  --success: #15803d;
+  --warning: #b45309;
+  --info: #1d4ed8;
   --border: #e5e7eb;
   --border-strong: #9ca3af;
   font-family:
@@ -239,6 +242,56 @@ textarea {
   border-left: 4px solid var(--accent);
   background: var(--muted);
   padding: 1rem;
+}
+
+.book-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr));
+  gap: 1rem;
+  margin: 1.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.book-card {
+  display: grid;
+  gap: 0.75rem;
+  height: 100%;
+  align-content: start;
+}
+
+.book-card h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.book-card p {
+  margin: 0;
+}
+
+.status-badge {
+  display: inline-block;
+  border: 2px solid currentColor;
+  border-radius: 999px;
+  padding: 0.15rem 0.75rem;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.status-badge-queued {
+  color: var(--info);
+}
+
+.status-badge-generating {
+  color: var(--warning);
+}
+
+.status-badge-completed {
+  color: var(--success);
+}
+
+.status-badge-failed {
+  color: var(--error);
 }
 
 @media (max-width: 760px) {

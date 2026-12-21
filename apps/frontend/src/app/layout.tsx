@@ -24,6 +24,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
             <Link href="/pricing">Pricing</Link>
             <Link href="/templates">Templates</Link>
             <Link href="/dashboard">Dashboard</Link>
+            <Link href="/library">Library</Link>
             <Link href="/create">Create</Link>
           </nav>
         </header>
