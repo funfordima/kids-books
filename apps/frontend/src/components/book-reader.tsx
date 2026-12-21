@@ -55,6 +55,7 @@ export function BookReader({ bookId, initialBook }: BookReaderProps) {
   const lastStatus = useRef(initialBook?.status);
   const pictureRetryUsed = useRef(false);
   const refreshInFlight = useRef(false);
+  const pictureElement = useRef<HTMLImageElement | null>(null);
 
   const announce = useCallback((message: string) => {
     setAnnouncement(message);
@@ -172,6 +173,20 @@ export function BookReader({ bookId, initialBook }: BookReaderProps) {
     }
   };
 
+  // The server-rendered <img> may fail before React attaches onError (an
+  // expired link on first load), so check it again once hydrated.
+  const shownPageNumber = book?.pages[Math.min(index, Math.max(book.pages.length - 1, 0))]?.pageNumber;
+  const shownPictureUrl = book?.pages.find((entry) => entry.pageNumber === shownPageNumber)?.imageUrl;
+  useEffect(() => {
+    const element = pictureElement.current;
+
+    if (element?.complete && element.naturalWidth === 0 && shownPageNumber !== undefined) {
+      handlePictureError(shownPageNumber);
+    }
+    // Only a new picture link or page needs checking.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownPageNumber, shownPictureUrl]);
+
   const handlePictureLoad = (): void => {
     pictureRetryUsed.current = false;
   };
@@ -279,6 +294,7 @@ export function BookReader({ bookId, initialBook }: BookReaderProps) {
             // proxied or cached by the Next.js image optimizer.
             // eslint-disable-next-line @next/next/no-img-element
             <img
+              ref={pictureElement}
               className="reader-picture"
               src={page.imageUrl}
               alt={`Illustration for page ${page.pageNumber}`}

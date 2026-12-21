@@ -465,6 +465,31 @@ describe("BookReader", () => {
       expect(screen.getByRole("img").getAttribute("src")).toBe("https://files.test/fresh.png");
     });
 
+    it("re-fetches when the picture already failed before the page was interactive", async () => {
+      // A server-rendered image can fail before React attaches onError.
+      const complete = vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true);
+      const width = vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(0);
+      getBook.mockResolvedValueOnce(
+        ok(book({ pages: [page({ pageNumber: 1, imageUrl: "https://files.test/fresh.png" })], totalPages: 1 }))
+      );
+      try {
+        await act(async () => {
+          render(
+            <BookReader
+              bookId={BOOK_ID}
+              initialBook={book({ pages: [page({ pageNumber: 1 })], totalPages: 1 })}
+            />
+          );
+          await Promise.resolve();
+        });
+
+        expect(getBook).toHaveBeenCalledTimes(1);
+      } finally {
+        complete.mockRestore();
+        width.mockRestore();
+      }
+    });
+
     it("does not loop when the fresh picture also fails, and says so", async () => {
       getBook.mockResolvedValue(ok(book({ pages: [page({ pageNumber: 1 })], totalPages: 1 })));
       render(
