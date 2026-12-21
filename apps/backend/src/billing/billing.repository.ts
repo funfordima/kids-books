@@ -11,6 +11,15 @@ import type {
 } from "./billing.interfaces";
 
 const blockingStatuses = ["TRIALING", "ACTIVE"] as const;
+// Non-terminal states that can still become entitled.
+const backfillStatuses = [
+  "TRIALING",
+  "ACTIVE",
+  "PAST_DUE",
+  "INCOMPLETE",
+  "UNPAID",
+  "PAUSED"
+] as const;
 
 @Injectable()
 export class PrismaBillingRepository implements BillingRepository {
@@ -196,6 +205,20 @@ export class PrismaBillingRepository implements BillingRepository {
         processingStatus: "FAILED",
         errorCode
       }
+    });
+  }
+
+  public async listSubscriptionsMissingPeriodEnd(
+    limit: number
+  ): Promise<BillingSubscriptionRecord[]> {
+    return this.prisma.subscription.findMany({
+      where: {
+        currentPeriodEnd: null,
+        stripeSubscriptionId: { not: null },
+        status: { in: [...backfillStatuses] }
+      },
+      orderBy: { id: "asc" },
+      take: limit
     });
   }
 

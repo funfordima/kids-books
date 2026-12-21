@@ -7,7 +7,15 @@ import {
   UnprocessableEntityException
 } from "@nestjs/common";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { BillingService } from "../billing/billing.service";
+import { BillingConfigService } from "../billing/billing.config";
+import type {
+  BillingRepository,
+  StripeBillingClient
+} from "../billing/billing.interfaces";
+import {
+  BillingService as BillingServiceImpl,
+  type BillingService
+} from "../billing/billing.service";
 import type { StoredPdfAssetLoader } from "./pdf-asset-loader";
 import { PdfExportConfigService } from "./pdf-export.config";
 import type {
@@ -183,6 +191,50 @@ describe("PdfExportService", () => {
       assetLoader,
       renderer,
       storage
+    );
+  });
+
+  it("uses the real entitlement decision: ACTIVE after the trial date may export, a lapsed period may not (#115)", async () => {
+    const day = 86_400_000;
+    const entitlementRepository = {
+      getEntitlement: vi.fn().mockResolvedValue({
+        id: "local-sub",
+        userId: parent.parentId,
+        stripeSubscriptionId: "sub_123",
+        stripeCustomerId: "cus_existing",
+        status: "ACTIVE",
+        currentPeriodEnd: new Date(Date.now() + day),
+        trialEndsAt: new Date(Date.now() - day),
+        latestEventCreatedAt: null
+      })
+    };
+    const realBilling = new BillingServiceImpl(
+      new BillingConfigService({
+        STRIPE_SECRET_KEY: "sk_test_123",
+        STRIPE_WEBHOOK_SECRET: "whsec_123",
+        STRIPE_MONTHLY_PRICE_ID: "price_monthly",
+        APP_ORIGIN: "https://kids.example"
+      }),
+      entitlementRepository as unknown as BillingRepository,
+      {} as StripeBillingClient
+    );
+    const exporting = new PdfExportService(
+      new PdfExportConfigService(),
+      repository,
+      realBilling,
+      assetLoader,
+      renderer,
+      storage
+    );
+
+    await expect(exporting.createExport(parent, bookId)).resolves.toBeDefined();
+
+    entitlementRepository.getEntitlement.mockResolvedValue({
+      ...(await entitlementRepository.getEntitlement()),
+      currentPeriodEnd: new Date(Date.now() - 1000)
+    });
+    await expect(exporting.createExport(parent, bookId)).rejects.toThrow(
+      ForbiddenException
     );
   });
 

@@ -12,6 +12,7 @@ import { BillingConfigService } from "./billing.config";
 import type {
   BillingCheckoutVerificationResponse,
   BillingCheckoutResponse,
+  BillingBackfillResult,
   BillingEntitlementResponse,
   BillingRepository,
   BillingStatus,
@@ -25,6 +26,7 @@ import {
 } from "./billing.interfaces";
 
 const allowedStatuses = new Set(["trialing", "active"]);
+const backfillBatchSize = 200;
 const handledEventTypes = new Set([
   "checkout.session.completed",
   "customer.subscription.created",
@@ -106,8 +108,21 @@ export class BillingService {
       };
     }
 
-    const validUntil = subscription.trialEndsAt ?? subscription.currentPeriodEnd;
-    if (validUntil && validUntil.getTime() < now.getTime()) {
+    // TRIALING is bounded by the trial end, ACTIVE by the paid period end.
+    // trial_end stays on the Stripe object after conversion, so it must never
+    // bound ACTIVE. A missing bound is refused, never treated as unlimited.
+    const validUntil =
+      status === "trialing" ? subscription.trialEndsAt : subscription.currentPeriodEnd;
+
+    if (!validUntil) {
+      return {
+        allowed: false,
+        status,
+        reason: "subscription_required"
+      };
+    }
+
+    if (validUntil.getTime() < now.getTime()) {
       return {
         allowed: false,
         status,
@@ -222,7 +237,7 @@ export class BillingService {
       }
 
       await this.repository.syncSubscription(
-        this.toSyncInput(user.id, customerId, subscription, event.created)
+        this.toSyncInput(user.id, customerId, subscription, eventCreatedAt)
       );
       await this.repository.markWebhookProcessed(
         event.id,
@@ -240,6 +255,53 @@ export class BillingService {
       await this.repository.markWebhookFailed(event.id, "reconciliation_failed");
       throw error;
     }
+  }
+
+  /**
+   * Operator backfill for rows stored before period ends were read from
+   * subscription items. Re-reads each non-terminal subscription from Stripe and
+   * stores it through the same mapping as the webhook. Idempotent: rows that
+   * get a period end leave the candidate set; the event watermark is kept so
+   * later webhooks are not treated as stale. Reports counts only.
+   */
+  public async backfillMissingPeriodEnds(): Promise<BillingBackfillResult> {
+    const rows = await this.repository.listSubscriptionsMissingPeriodEnd(
+      backfillBatchSize
+    );
+    let updated = 0;
+    let unchanged = 0;
+    let failed = 0;
+
+    for (const row of rows) {
+      if (!row.stripeSubscriptionId || !row.stripeCustomerId) {
+        failed += 1;
+        continue;
+      }
+
+      try {
+        const subscription = await this.stripe.retrieveSubscription(
+          row.stripeSubscriptionId
+        );
+        const input = this.toSyncInput(
+          row.userId,
+          this.extractCustomerId(subscription.customer),
+          subscription,
+          row.latestEventCreatedAt
+        );
+
+        if (!input.currentPeriodEnd) {
+          unchanged += 1;
+          continue;
+        }
+
+        await this.repository.syncSubscription(input);
+        updated += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+
+    return { scanned: rows.length, updated, unchanged, failed };
   }
 
   private constructEvent(rawBody: Buffer, signature: string): Stripe.Event {
@@ -341,7 +403,7 @@ export class BillingService {
     userId: string,
     customerId: string,
     subscription: Stripe.Subscription,
-    eventCreated: number
+    latestEventCreatedAt: Date | null
   ): SyncSubscriptionInput {
     return {
       userId,
@@ -351,17 +413,17 @@ export class BillingService {
       providerStatus: subscription.status,
       status: this.toStoredStatus(subscription.status),
       currentPeriodStart: this.fromNullableUnixSeconds(
-        this.readUnixField(subscription, "current_period_start")
+        this.latestItemField(subscription, "current_period_start")
       ),
       currentPeriodEnd: this.fromNullableUnixSeconds(
-        this.readUnixField(subscription, "current_period_end")
+        this.latestItemField(subscription, "current_period_end")
       ),
       trialStartedAt: this.fromNullableUnixSeconds(subscription.trial_start),
       trialEndsAt: this.fromNullableUnixSeconds(subscription.trial_end),
       cancelAt: this.fromNullableUnixSeconds(subscription.cancel_at),
       canceledAt: this.fromNullableUnixSeconds(subscription.canceled_at),
       cancelAtPeriodEnd: subscription.cancel_at_period_end,
-      latestEventCreatedAt: this.fromUnixSeconds(eventCreated)
+      latestEventCreatedAt
     };
   }
 
@@ -412,9 +474,23 @@ export class BillingService {
     return value ? this.fromUnixSeconds(value) : null;
   }
 
-  private readUnixField(subscription: Stripe.Subscription, key: string): number | null {
-    const value = (subscription as unknown as Record<string, unknown>)[key];
-    return typeof value === "number" ? value : null;
+  // Stripe API 2025-12-15.clover (stripe 20.1.0) no longer returns
+  // current_period_* on the subscription; they live on each subscription item.
+  // The latest value among items is used; none present means unknown (null).
+  private latestItemField(
+    subscription: Stripe.Subscription,
+    key: "current_period_start" | "current_period_end"
+  ): number | null {
+    let latest: number | null = null;
+
+    for (const item of subscription.items?.data ?? []) {
+      const value = (item as unknown as Record<string, unknown>)[key];
+      if (typeof value === "number" && (latest === null || value > latest)) {
+        latest = value;
+      }
+    }
+
+    return latest;
   }
 }
 

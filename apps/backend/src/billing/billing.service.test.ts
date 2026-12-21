@@ -39,15 +39,19 @@ const subscription = {
   id: "sub_123",
   customer: "cus_existing",
   status: "trialing",
-  current_period_start: 1_800_000_000,
-  current_period_end: 1_802_592_000,
   trial_start: 1_800_000_000,
   trial_end: 1_800_604_800,
   cancel_at: null,
   canceled_at: null,
   cancel_at_period_end: false,
   items: {
-    data: [{ price: { id: "price_monthly" } }]
+    data: [
+      {
+        price: { id: "price_monthly" },
+        current_period_start: 1_800_000_000,
+        current_period_end: 1_802_592_000
+      }
+    ]
   }
 } as unknown as Stripe.Subscription;
 
@@ -62,7 +66,8 @@ const makeRepository = (): BillingRepository => ({
   createWebhookReceipt: vi.fn().mockResolvedValue("created"),
   markWebhookProcessed: vi.fn().mockResolvedValue(undefined),
   markWebhookFailed: vi.fn().mockResolvedValue(undefined),
-  getEntitlement: vi.fn().mockResolvedValue(null)
+  getEntitlement: vi.fn().mockResolvedValue(null),
+  listSubscriptionsMissingPeriodEnd: vi.fn().mockResolvedValue([])
 });
 
 const makeStripe = (): StripeBillingClient => ({

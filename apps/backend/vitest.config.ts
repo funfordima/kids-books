@@ -8,6 +8,7 @@ export default defineConfig({
       exclude: [
         "src/main.ts",
         "src/worker.ts",
+        "src/billing-backfill.ts",
         "src/**/*.test.ts",
         "src/generated/prisma/**"
       ],

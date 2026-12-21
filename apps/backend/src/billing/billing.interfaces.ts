@@ -46,6 +46,13 @@ export interface BillingUserRecord {
   readonly subscriptionStatus: string;
 }
 
+export interface BillingBackfillResult {
+  readonly scanned: number;
+  readonly updated: number;
+  readonly unchanged: number;
+  readonly failed: number;
+}
+
 export interface BillingSubscriptionRecord {
   readonly id: string;
   readonly userId: string;
@@ -78,6 +85,7 @@ export interface BillingRepository {
   ): Promise<void>;
   markWebhookFailed(stripeEventId: string, errorCode: string): Promise<void>;
   getEntitlement(userId: string): Promise<BillingSubscriptionRecord | null>;
+  listSubscriptionsMissingPeriodEnd(limit: number): Promise<BillingSubscriptionRecord[]>;
 }
 
 export interface SyncSubscriptionInput {
@@ -94,7 +102,7 @@ export interface SyncSubscriptionInput {
   readonly cancelAt: Date | null;
   readonly canceledAt: Date | null;
   readonly cancelAtPeriodEnd: boolean;
-  readonly latestEventCreatedAt: Date;
+  readonly latestEventCreatedAt: Date | null;
 }
 
 export interface CreateWebhookReceiptInput {
