@@ -78,7 +78,11 @@ describe("books API", () => {
         stripeCustomerId: "cus",
         status,
         currentPeriodEnd: new Date(Date.now() + 86_400_000),
-        trialEndsAt: null,
+        // A stale trial date must not bound ACTIVE (#115).
+        trialEndsAt:
+          status === "TRIALING"
+            ? new Date(Date.now() + 86_400_000)
+            : new Date(Date.now() - 86_400_000),
         latestEventCreatedAt: null
       });
   const spyOnWrites = () => ({
@@ -205,6 +209,28 @@ describe("books API", () => {
     expect(await response.text()).not.toMatch(/redis|Mila|127\.0\.0\.1/iu);
     expect(markFailed).toHaveBeenCalledOnce();
   }, 10_000);
+
+  it("allows create and list for an ACTIVE subscriber whose trial date has passed, and refuses past the period end (#115)", async () => {
+    entitle("ACTIVE");
+    const writes = spyOnWrites();
+    vi.spyOn(PrismaBooksRepository.prototype, "listOwnedBooks").mockResolvedValue([]);
+
+    expect((await call("/books", owner, request)).status).toBe(201);
+    expect(writes.create).toHaveBeenCalledOnce();
+    expect((await call("/books", owner)).status).toBe(200);
+
+    vi.spyOn(PrismaBillingRepository.prototype, "getEntitlement").mockResolvedValue({
+      id: "sub-1",
+      userId: owner,
+      stripeSubscriptionId: "sub",
+      stripeCustomerId: "cus",
+      status: "ACTIVE",
+      currentPeriodEnd: new Date(Date.now() - 1000),
+      trialEndsAt: new Date(Date.now() + 86_400_000),
+      latestEventCreatedAt: null
+    });
+    expect((await call("/books", owner)).status).toBe(403);
+  });
 
   it("lists only what the repository returns for the signed-in parent", async () => {
     entitle("TRIALING");
