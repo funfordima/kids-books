@@ -4,16 +4,32 @@ import {
   MONTHLY_BOOK_LIMIT,
   safeReturnPathSchema,
   type BookWizardConfig,
+  type BookDetail,
   type BookWizardInput,
   type LibraryBook,
+  type PdfDownload,
+  type PdfExportCreated,
   type SubmittedBook
 } from "@kids-books/shared";
 
-export type { LibraryBook, SubmittedBook };
+export type {
+  BookDetail,
+  LibraryBook,
+  PdfDownload,
+  PdfExportCreated,
+  SubmittedBook
+};
+
+/** The export call renders synchronously (the API allows up to 60 s). */
+export const PDF_EXPORT_TIMEOUT_MS = 70_000;
+
+const DEFAULT_TIMEOUT_MS = 8_000;
 
 export type ClientErrorCode =
   | "unauthorized"
   | "forbidden"
+  | "not_found"
+  | "conflict"
   | "rate_limited"
   | "monthly_limit_reached"
   | "validation_error"
@@ -53,6 +69,17 @@ export const mapStatusToError = (status: number): ClientError => {
 
   if (status === 403) {
     return { code: "forbidden", message: "This content is not available." };
+  }
+
+  if (status === 404) {
+    return { code: "not_found", message: "We could not find this page." };
+  }
+
+  if (status === 409) {
+    return {
+      code: "conflict",
+      message: "This is already in progress. Try again in a moment."
+    };
   }
 
   if (status === 429) {
@@ -96,12 +123,21 @@ const mapErrorResponse = async (response: Response): Promise<ClientError> => {
   return mapStatusToError(response.status);
 };
 
+export interface ApiFetchOptions {
+  /** Abort after this many milliseconds (default 8 s). */
+  timeoutMs?: number;
+}
+
 export async function apiFetch<T>(
   path: string,
-  init?: RequestInit
+  init?: RequestInit,
+  options?: ApiFetchOptions
 ): Promise<ClientResult<T>> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8_000);
+  const timeout = setTimeout(
+    () => controller.abort(),
+    options?.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  );
 
   try {
     const response = await fetch(`${getApiBaseUrl()}${path}`, {
@@ -144,6 +180,47 @@ export const getLibrary = (
   init?: RequestInit
 ): Promise<ClientResult<LibraryBook[]>> =>
   apiFetch<LibraryBook[]>("/books", { ...init, cache: "no-store" });
+
+/** Book ids are uuids; anything else is never sent to the API or put in a URL. */
+const uuidPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+
+export const isBookId = (value: string): boolean => uuidPattern.test(value);
+
+const notFound = <T>(): ClientResult<T> => ({
+  ok: false,
+  error: mapStatusToError(404)
+});
+
+export const getBook = (
+  bookId: string,
+  init?: RequestInit
+): Promise<ClientResult<BookDetail>> =>
+  isBookId(bookId)
+    ? apiFetch<BookDetail>(`/books/${bookId}`, { ...init, cache: "no-store" })
+    : Promise.resolve(notFound());
+
+export const createPdfExport = (
+  bookId: string
+): Promise<ClientResult<PdfExportCreated>> =>
+  isBookId(bookId)
+    ? apiFetch<PdfExportCreated>(
+        `/books/${bookId}/pdf-exports`,
+        { method: "POST", cache: "no-store" },
+        { timeoutMs: PDF_EXPORT_TIMEOUT_MS }
+      )
+    : Promise.resolve(notFound());
+
+export const getPdfDownload = (
+  bookId: string,
+  exportId: string
+): Promise<ClientResult<PdfDownload>> =>
+  isBookId(bookId) && isBookId(exportId)
+    ? apiFetch<PdfDownload>(
+        `/books/${bookId}/pdf-exports/${exportId}/download`,
+        { cache: "no-store" }
+      )
+    : Promise.resolve(notFound());
 
 export const signOut = async (): Promise<boolean> => {
   try {
